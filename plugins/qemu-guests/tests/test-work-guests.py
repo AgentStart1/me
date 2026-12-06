@@ -139,6 +139,21 @@ class GuestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no universal installer'):
             self.config(os='custom', graphical=False)
 
+    def test_windows_server_manager_policy_is_set_before_first_logon(self):
+        config = {**self.config(), 'os': 'windows'}
+        seed = self.root / 'seed'
+        guest_seed.prepare_seed(config, seed)
+
+        root = ET.parse(seed / 'Autounattend.xml')
+        namespace = {'u': 'urn:schemas-microsoft-com:unattend'}
+        path = root.findtext(
+            "./u:settings[@pass='specialize']/u:component[@name='Microsoft-Windows-Deployment']"
+            "/u:RunSynchronous/u:RunSynchronousCommand/u:Path", namespaces=namespace)
+        self.assertIsNotNone(path)
+        self.assertLessEqual(len(path), 259)
+        self.assertIn("ProductType -ea Stop)-ne'WinNT'", path)
+        self.assertIn('/v DoNotOpenAtLogon /t REG_DWORD /d 1 /f', path)
+
     @unittest.skipUnless(os.name == 'nt', 'PowerShell syntax validation is Windows-specific')
     def test_windows_bootstrap_and_acceptance_scripts_parse(self):
         files = guest_seed.payload({**self.config(), 'os': 'windows'})

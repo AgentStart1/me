@@ -27,6 +27,8 @@ skill 在内部选择、协调所需环境，优先复用合适的已有配置�
 
 Windows 模板使用 BIOS/MBR、IDE 存储和 e1000 网卡，面向兼容的 Windows 10、Server 介质；不包含原版 Windows 11 TPM/UEFI 或 arm64 安装器。其他固件、驱动或安装需求使用自定义适配器。内置 macOS 流程面向支持 `startosinstall --volume --installpackage` 的 Intel Recovery 安装器；Apple Silicon IPSW 恢复属于独立流程。
 
+Windows Server 无人值守安装在首次登录前设置计算机策略，阻止 Server Manager 在登录时自动打开。仍可从开始菜单手动打开 Server Manager。
+
 Windows 示例默认四 vCPU 和 `qemu_runtime: "whpx-reset"`。Windows 11 x64 上，`install`、`run` 在启动客户机前构建或验证插件管理的 QEMU 11.1.2。此运行时只含 WHPX，使用 `Westmere,-vmx,-svm`；构建或加速器失败即终止，不回退 TCG。安装在同一 QEMU 进程中使用客户机热重启。`plan`、`status`、`stop` 从不触发构建。Ubuntu 示例也显式选择 WHPX；Linux 上选择 `qemu_runtime: "system"` 和 KVM。
 
 受管构建需要 MSYS2 UCRT64 和 Python 3.12+。构建器在 `~/msys2` 或 `C:/msys64` 查找 MSYS2，其他位置通过宿主控制项 `QEMU_MSYS2_ROOT` 指定。首次构建安装必需 MSYS2 编译包，下载并验证固定版本源码，应用随包重置及 CET/XSAVE 补丁，将可执行文件、依赖 DLL 和固件打包到 `~/.cache/me/qemu-whpx/<version-recipe>/runtime`。每次构建在选择缓存前冻结模板、有序补丁和源码元数据；后续源码修改用于下一次调用，当前构建保留捕获输入。绝不覆盖系统 QEMU。创建磁盘仍需要已有 `qemu-img`。源码、日志和失败构建工作区保留在缓存供检查。构建中断后，移除 `build.lock` 前检查该锁及遗留编译器进程。
