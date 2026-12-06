@@ -12,6 +12,18 @@
       <UserData><AcceptEula>true</AcceptEula><FullName>Developer</FullName><Organization>Development</Organization><ProductKey><WillShowUI>Never</WillShowUI></ProductKey></UserData>
     </component>
   </settings>
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Description>Disable Server Manager from starting at logon</Description>
+          <!-- Use the built-in gpv alias to keep Path within the 259-character limit. -->
+          <Path>powershell.exe -nop -c "if((gpv 'HKLM:\SYSTEM\CurrentControlSet\Control\ProductOptions' ProductType -ea Stop)-ne'WinNT'){reg.exe add HKLM\SOFTWARE\Policies\Microsoft\Windows\Server\ServerManager /v DoNotOpenAtLogon /t REG_DWORD /d 1 /f;exit $LASTEXITCODE}"</Path>
+        </RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
   <settings pass="oobeSystem">
     <component name="Microsoft-Windows-International-Core" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
