@@ -27,7 +27,18 @@ codex plugin add qemu-guests@me
 
 所有插件列于 `.agents/plugins/marketplace.json`。源 skill 从可移植仓库原样复制；Codex 包不包含 Claude agent 提示词和路由。
 
-## 从 storytellerF/me 迁移
+## 更新已安装的插件
+
+先用 `codex plugin marketplace list --json` 查看 `me` 的来源。若仍指向未同步的 fork 或旧源仓库，先按下文迁移。来源是 `storytellerF/me.codex` 时，刷新市场并查看已安装的插件。
+
+```bash
+codex plugin marketplace upgrade me
+codex plugin list --marketplace me --json
+```
+
+更新后开启新的 Codex 对话，以加载新版 skill 和 MCP 工具。
+
+## 迁移旧市场来源
 
 移除旧市场：
 

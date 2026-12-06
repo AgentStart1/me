@@ -39,6 +39,29 @@ ADB 查找依次考虑 `ANDROID_ADB_COMMAND`、PATH、`ANDROID_HOME`、`ANDROID_
 
 原生呈现要求支持 MCP Apps 和 OpenAI 对话入口。这是本地 MCP 服务，不是已部署的远程 ChatGPT 应用。共享 UI 构建与验证见仓库中的 `scripts/android-status/README.md`。
 
+## 从虚拟机访问宿主模拟器
+
+先选择路由和目标。宿主 ADB 服务通常使用 5037；每个模拟器有自己的控制台、ADB 端口对，常见为 5554/5555。使用所选模拟器的实测端点，不假定所有设备都是 5555。gvproxy 客户机宿主别名 `192.168.127.254` 可访问宿主回环，添加 Windows 代理前先检查现有路由。其他隔离虚拟网络可能需要限定范围的代理或防火墙规则。只有确认需要端口代理时，才在宿主使用适用地址和端口。以下示例假定所选 ADB 端点为 5555，虚拟机子网为 `192.168.80.0/24`，宿主接口为 `192.168.80.1`：
+
+```powershell
+netsh interface portproxy add v4tov4 listenaddress=192.168.80.1 listenport=5555 connectaddress=127.0.0.1 connectport=5555
+netsh advfirewall firewall add rule name="Android Emulator ADB 5555" dir=in action=allow protocol=TCP localport=5555 remoteip=192.168.80.0/24
+```
+
+确认端口代理条目存在：
+
+```shell
+netsh interface portproxy show all
+```
+
+确认宿主机正在监听：
+
+```shell
+netstat -ano | findstr "192.168.80.1:5555"
+```
+
+未监听时，检查接口地址、端口归属、代理条目和 IP Helper 服务状态。重启该服务会中断其他端口代理，应使用已安排的维护窗口，不采用一概停止、重启的变通处理。
+
 ## 插件打包
 
 `plugin.json` 是可移植元数据的权威来源。客户端清单与完整 skill 资源会生成到 `me.claude` 和 `me.codex`，请从这两个仓库安装。源 skill 使用可移植的 frontmatter。Claude 路由按 skill 目录保存在 `extensions.com.anthropic.claude.skillFrontmatter` 中，仅注入生成的 Claude skill。Codex 的 skill 文件保持源文件原样复制。
