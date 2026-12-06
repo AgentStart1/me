@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "general-coding-practices",
-  "version": "0.6.5-20261120085621",
+  "version": "0.6.6-20261206010032",
   "description": "涵盖开发协作、控制流、状态建模、并发、验证和文档维护的规则。",
   "author": {
     "name": "Local Coding Practices"
