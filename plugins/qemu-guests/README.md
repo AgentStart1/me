@@ -521,6 +521,8 @@ Docker 构建选项可在上下文目录之前或之后。显式 `-f`、`--file`
 
 ## 网络恢复
 
+若工作客户机需要访问宿主 Android 模拟器，先查阅[模拟器网络说明](../android-emulator-profile/README.md#从虚拟机访问宿主模拟器)。
+
 Setup、启停命令使用更新后的插件或匹配源码检出。发行 workflow 发布更新且新 Codex 对话加载之前，使用匹配源码脚本管理 VM。
 
 `GVPROXY_QEMU_PORT=19200` 和 `GVPROXY_API_PORT=19201` 是回环控制端口，必须互不相同且位于所有转发范围之外。核实进程归属需要 Python 3，`GVPROXY_BINARY` 可指向 `setup.sh` 安装且已核实的 helper。
@@ -541,7 +543,7 @@ gvproxy 退出后，停止 VM 再启动。上游 v0.9.0 每进程只接受一个
 
 QEMU 创建前的失败（如日志不可写或明确进程创建失败）自动清理本次 helper 和预留。初始 guard 元数据失败也回滚该操作创建的 guard，允许重试；已有中断 guard 仍需检查。Shell 客户端请求租约或 guard 期间仍负责清理。取消等待创建者完成，再只释放该请求资源；令牌交付失败可重试，无需手动删锁。取消 helper 创建时，等待所属进程退出再移除预留；无法确认退出则保留恢复证据。就绪前取消在归属可核实时采用同样清理。就绪已提交后，VM 保持后台运行。取消 stop 保留剩余归属，便于后续 stop 完成。
 
-原生 helper controller 无法确认退出时，操作租约也保留；恢复前检查所有剩余插件进程。新 start 绝不接管已有 helper 归属，先明确停止该 VM。阶段转换和恢复证据见[开发者生命周期规则](https://github.com/storytellerF/me/blob/main/DEVELOPMENT.md#虚拟机生命周期与状态控制器)。
+原生 helper controller 无法确认退出时，操作租约也保留；恢复前检查所有剩余插件进程。新 start 绝不接管已有 helper 归属，先明确停止该 VM。阶段转换和恢复证据见[开发者生命周期规则](DEVELOPMENT.md#虚拟机生命周期与状态控制器)。
 
 ## 配置文件隔离
 
