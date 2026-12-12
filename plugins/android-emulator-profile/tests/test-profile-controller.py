@@ -18,6 +18,49 @@ import profile_controller as profiles
 
 
 class ProfileTests(unittest.TestCase):
+    def test_native_lock_ownership(self):
+        spec = importlib.util.spec_from_file_location('start_avd', SCRIPTS / 'start-avd.py')
+        start = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(start)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            multi = root / 'multiinstance.lock'
+            multi.touch()
+            hardware = root / 'hardware-qemu.ini.lock'
+            if os.name == 'nt':
+                import _winapi
+                hardware.mkdir()
+                pid = hardware / 'pid'
+                pid.write_text('123')
+                for lock in (multi, pid):
+                    # Native writer permits only shared reads.
+                    handle = _winapi.CreateFile(str(lock), 0x40000000, 1, 0, _winapi.OPEN_EXISTING, 0, 0)
+                    try:
+                        with self.assertRaisesRegex(ValueError, 'Existing AVD lock'):
+                            with start.configuration_locks(root):
+                                self.fail('entered configuration while locked')
+                    finally:
+                        _winapi.CloseHandle(handle)
+                self.assertEqual(pid.read_text(), '123')
+            else:
+                import fcntl
+                with multi.open('rb') as owner:
+                    fcntl.flock(owner, fcntl.LOCK_SH)
+                    with self.assertRaisesRegex(ValueError, 'Existing AVD lock'):
+                        with start.configuration_locks(root):
+                            self.fail('ignored shared emulator lock')
+                for contents in (f'{os.getpid()}\0', 'invalid', ''):
+                    hardware.write_text(contents)
+                    with self.assertRaisesRegex(ValueError, 'Existing AVD lock'):
+                        with start.configuration_locks(root):
+                            self.fail('ignored live or invalid PID')
+                child = subprocess.Popen([sys.executable, '-c', 'pass'])
+                child.wait()
+                hardware.write_text(f'{child.pid}\0')
+            with start.configuration_locks(root):
+                self.assertTrue(hardware.exists())
+            self.assertEqual(multi.read_bytes(), b'')
+
     def test_batch_trailing_backslash_rejected(self):
         # Exercise the boundary on every platform; no external tool is launched.
         concrete_path = type(Path())

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start exactly one profile-owned emulator under its per-AVD guard."""
 import argparse
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import signal
@@ -60,6 +61,69 @@ class AvdSession:
                 signal.signal(number, handler)
 
 
+def check_unix_owner(path):
+    # AOSP filelock.cpp links a file containing a NUL-terminated PID.
+    with path.open('rb') as source:
+        pid = source.read(16).removesuffix(b'\0')
+    if not pid.isdigit() or not 0 < int(pid) <= 0x7fffffff:
+        raise ValueError('Invalid lock PID')
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return
+    raise ValueError('Live lock owner')
+
+
+@contextmanager
+def configuration_locks(directory):
+    """Hold native probes through config replacement, then hand off to the emulator."""
+    with ExitStack() as stack:
+        for path in directory.iterdir():
+            if not path.match('*.lock'):
+                continue
+            try:
+                if path.name == 'hardware-qemu.ini.lock':
+                    if os.name == 'nt':
+                        if path.is_symlink() or not path.is_dir():
+                            raise ValueError('Unexpected PID directory')
+                        path = path / 'pid'
+                    else:
+                        if path.is_symlink() or not path.is_file():
+                            raise ValueError('Unexpected PID file')
+                        check_unix_owner(path)
+                        continue
+                elif path.name != 'multiinstance.lock':
+                    raise ValueError('Unknown lock')
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError('Unexpected lock type')
+                # On Windows both FileShareOpen and the hardware PID writer
+                # deny write access while held. Never truncate either file.
+                handle = stack.enter_context(path.open('r+b'))
+                if os.name != 'nt':
+                    import fcntl
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (OSError, ValueError) as error:
+                raise ValueError(f'Existing AVD lock is busy or unverifiable: {path} ({error}). Configuration was not changed.') from error
+        yield
+
+
+def resize_requires_wipe(config, values):
+    size = values.get('EMULATOR_CONFIG_disk__dataPartition__size')
+    if not size or not config.is_file():
+        return False
+    current = read_config(config)
+    if current.get('disk.dataPartition.size') == size:
+        return False
+    userdata = any((config.parent / name).exists() for name in ('userdata-qemu.img', 'userdata-qemu.img.qcow2'))
+    paths = (current.get('disk.dataPartition.path'), values.get('EMULATOR_CONFIG_disk__dataPartition__path'))
+    custom = values.get('EMULATOR_VALUE_data') or any(path and path != '<temp>' for path in paths)
+    if not userdata and not custom:
+        return False
+    if not is_true(values.get('EMULATOR_ALLOW_DATA_WIPE')):
+        raise ValueError('Resizing existing AVD data requires explicit EMULATOR_ALLOW_DATA_WIPE=true')
+    return True
+
+
 def cancellation_signals():
     return [signal.SIGTERM, signal.SIGINT] + ([signal.SIGBREAK] if hasattr(signal, 'SIGBREAK') else [])
 
@@ -87,19 +151,9 @@ def main():
         executable = resolve_tool('emulator', environment)
         config = avd_config({**{key: environment[key] for key in ('HOME', 'ANDROID_AVD_HOME', 'ANDROID_USER_HOME') if key in environment}, **values})
         with AvdSession(config) as session:
-            if any(config.parent.glob('*.lock')):
-                raise ValueError('Existing AVD lock; confirm its emulator has stopped before manual recovery. Configuration was not changed.')
-            wipe = False
-            if config.is_file() and values.get('EMULATOR_CONFIG_disk__dataPartition__size'):
-                current = read_config(config)
-                if current.get('disk.dataPartition.size') != values['EMULATOR_CONFIG_disk__dataPartition__size']:
-                    userdata = any((config.parent / name).exists() for name in ('userdata-qemu.img', 'userdata-qemu.img.qcow2'))
-                    custom = values.get('EMULATOR_VALUE_data') or current.get('disk.dataPartition.path')
-                    if userdata or custom:
-                        if not is_true(values.get('EMULATOR_ALLOW_DATA_WIPE')):
-                            raise ValueError('Resizing existing AVD data requires explicit EMULATOR_ALLOW_DATA_WIPE=true')
-                        wipe = True
-            apply_config(config, values)
+            with configuration_locks(config.parent):
+                wipe = resize_requires_wipe(config, values)
+                apply_config(config, values)
             command = ['-avd', values['AVD_NAME']] + (['-wipe-data'] if wipe else []) + arguments(values, 'EMULATOR', '-')
             print('Starting emulator...', flush=True)
             child = session.start(tool_command(executable, command), environment)
