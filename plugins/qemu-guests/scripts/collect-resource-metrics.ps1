@@ -139,7 +139,8 @@ $previousGuestIdle = $null
 #
 # The loop catches exceptions (e.g., SSH failures) and continues sampling.
 # Errors are counted and reported in the final JSON output.
-while (-not (Test-Path -LiteralPath $StopFile)) {
+# A short command can finish during PowerShell startup. Always try once.
+do {
     try {
         $sampleTime = Get-Date
         # --- Host metrics ---
@@ -217,8 +218,9 @@ while (-not (Test-Path -LiteralPath $StopFile)) {
         if (-not $firstSamplingError) { $firstSamplingError = $_.Exception.Message }
     }
 
+    if (Test-Path -LiteralPath $StopFile) { break }
     Start-Sleep -Seconds $IntervalSeconds
-}
+} until (Test-Path -LiteralPath $StopFile)
 
 # --- Read stop file and build report ---
 # The stop file contains the test command's exit code and duration.

@@ -58,6 +58,24 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File \
         self.assertEqual(report['sampling']['errors'], 0)
         self.assertEqual((metrics / 'known_hosts').read_text(), 'fixture')
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Git Bash SSH preflight')
+    def test_windows_ssh_preflight_literal_identity(self):
+        self.shell(r"""
+SSH_KEY="$FIXTURE/user's %h \${UNSET_METRICS_FIXTURE} state/key"
+expected="$(/usr/bin/cygpath -m "$SSH_KEY")"
+ssh() {
+    [[ "$QEMU_GUEST_IDENTITY" == "$expected" ]]
+    while (( $# )); do
+        if [[ "$1" == -o && "$2" == "IdentityFile='\${QEMU_GUEST_IDENTITY}'" ]]; then
+            return 0
+        fi
+        shift
+    done
+    return 1
+}
+ssh_exec 'echo ready'
+""")
+
     def test_template_replacement_is_literal(self):
         self.write('render.tpl', 'name={{NAME}}\nspecial={{SPECIAL}}\n')
         self.shell('render_template "$FIXTURE/render.tpl" "$FIXTURE/rendered" NAME "vm&one" SPECIAL \'a|b/c\\path\'')

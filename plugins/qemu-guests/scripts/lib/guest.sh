@@ -23,9 +23,17 @@ ensure_ssh_key() {
 ssh_port() { echo "${SSH_PORT:-2222}"; }
 
 ssh_exec() {
+    local -a identity=(-i "$SSH_KEY")
+    if is_windows; then
+        # Like the metrics collector, expand one token so OpenSSH treats
+        # percent signs and environment references in the path literally.
+        local -x QEMU_GUEST_IDENTITY
+        QEMU_GUEST_IDENTITY="$(qemu_native_path "$SSH_KEY")" || return 1
+        identity=(-o "IdentityFile='\${QEMU_GUEST_IDENTITY}'")
+    fi
     ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
-        -o BatchMode=yes -p "$(ssh_port)" -i "$SSH_KEY" \
+        -o BatchMode=yes -p "$(ssh_port)" "${identity[@]}" \
         "root@${SSH_HOST:-127.0.0.1}" "$@"
 }
 

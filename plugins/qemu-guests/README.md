@@ -396,7 +396,7 @@ Windows 上，已知 MSYS2 工具目录和 Windows OpenSSH 作为回退追加到
 
 Wrapper 在两个平台都向测试进程提供 `DOCKER_HOST`、`TESTCONTAINERS_HOST_OVERRIDE` 和 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`。Windows 将其跨 MSYS 到 Windows 进程边界传递，并在启动 JVM 测试前恢复可写原生临时目录。Linux 容器中，测试进程与 QEMU 在同一外层容器运行。Ryuk 保持启用。框架请求 Docker 分配端口时，随机发布端口可用，因为 guest 分配与宿主转发共享配置范围。
 
-默认 `auto` metrics 模式在 Windows 收集宿主全局、QEMU 进程和 Alpine guest 的 CPU 与内存指标，Linux 则直接执行命令，不启用 PowerShell 收集器。Windows 开启收集时，只打印最终平均／峰值摘要，并以结构化报告原子替换 `~/.qemu-guests/metrics/latest.json`。Linux 不生成指标摘要，也不更新该报告。两个平台都保留原命令退出码。报告有意省略命令文本和工作目录路径。极短命令可能在首次采样前结束，因此聚合值为 `null`。
+默认 `auto` metrics 模式在 Windows 收集宿主全局、QEMU 进程和 Alpine guest 的 CPU 与内存指标，Linux 则直接执行命令，不启用 PowerShell 收集器。Windows 开启收集时，只打印最终平均／峰值摘要，并以结构化报告原子替换 `~/.qemu-guests/metrics/latest.json`。Linux 不生成指标摘要，也不更新该报告。两个平台都保留原命令退出码。报告有意省略命令文本和工作目录路径。即使命令在采集器启动期间结束，也会尝试一次采样。此时数据反映命令结束后的资源状态，单个样本无法计算的 CPU 差值为 `null`。
 
 其他操作：
 

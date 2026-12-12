@@ -14,7 +14,9 @@ function Get-CimInstance {
         PercentProcessorTime = 10
     }
 }
-function Start-Sleep { Set-Content -LiteralPath $stop -Value '0 1' }
+# Model a wrapper that finished before the collector started.
+New-Item -ItemType Directory -Path $state -Force | Out-Null
+Set-Content -LiteralPath $stop -Value '0 1'
 
 # Exercise Windows PowerShell's native argument passing without connecting.
 Add-Type -OutputAssembly (Join-Path $Bin 'ssh.exe') -OutputType ConsoleApplication -TypeDefinition @'

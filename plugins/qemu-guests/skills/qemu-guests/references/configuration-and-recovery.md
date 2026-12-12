@@ -31,7 +31,7 @@
 
 ## 指标
 
-`TESTCONTAINERS_RESOURCE_METRICS=auto` 默认在 Windows 每秒采样，在 Linux 跳过 Windows 收集器。显式 `true` 要求 Windows PowerShell。通过 `TESTCONTAINERS_RESOURCE_METRICS_INTERVAL=1` 调整间隔（1–60 秒），PowerShell 不可用时可禁用。采集器启动时选用 PATH 中第一个 `ssh.exe`，向 Windows 和 Git OpenSSH 传递使用正斜杠的绝对路径，将主机记录保存在虚拟机基目录下的 `metrics/known_hosts`。最新 JSON 报告位于虚拟机基目录下 `metrics/latest.json`，记录耗时及聚合资源值，不记录测试命令或工作目录路径。
+`TESTCONTAINERS_RESOURCE_METRICS=auto` 默认在 Windows 每秒采样，在 Linux 跳过 Windows 收集器。显式 `true` 要求 Windows PowerShell。通过 `TESTCONTAINERS_RESOURCE_METRICS_INTERVAL=1` 调整间隔（1–60 秒），PowerShell 不可用时可禁用。采集器启动时选用 PATH 中第一个 `ssh.exe`，向 Windows 和 Git OpenSSH 传递使用正斜杠的绝对路径，将主机记录保存在虚拟机基目录下的 `metrics/known_hosts`。短命令结束后仍会尝试完成首次采样，计算客户机 CPU 差值至少需要两个有效样本。最新 JSON 报告位于虚拟机基目录下 `metrics/latest.json`，记录耗时及聚合资源值，不记录测试命令或工作目录路径。
 
 ## 限制与恢复
 
