@@ -42,12 +42,15 @@ param(
 $ErrorActionPreference = "Stop"
 
 # Pin the PATH-selected client for this run. Both Windows and Git OpenSSH
-# accept drive paths with forward slashes. -o parses its own quoting and % tokens.
+# accept drive paths with forward slashes. Pass paths as values of
+# single expansion tokens so OpenSSH never parses path text as % or ${...}.
+# Keep quotes around each token to preserve braces in Git for Windows.
 $ssh = Get-Command ssh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $ReportPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)
 $reportDirectory = Split-Path -Parent $ReportPath
 New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
-$knownHosts = (Join-Path $reportDirectory 'known_hosts').Replace('\', '/').Replace('%', '%%').Replace("'", "'\''")
+$env:QEMU_METRICS_KNOWN_HOSTS = (Join-Path $reportDirectory 'known_hosts').Replace('\', '/')
+$env:QEMU_METRICS_IDENTITY = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SshKeyPath).Replace('\', '/')
 
 # Create a new list to store metric samples.
 function New-MetricList {
@@ -160,11 +163,11 @@ while (-not (Test-Path -LiteralPath $StopFile)) {
         if (-not $ssh) { throw "ssh.exe was not found on PATH." }
         $sshArguments = @(
             "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile='$knownHosts'",
+            "-o", 'UserKnownHostsFile=''${QEMU_METRICS_KNOWN_HOSTS}''',
             "-o", "LogLevel=ERROR",
             "-o", "ConnectTimeout=3",
             "-p", $SshPort,
-            "-i", $SshKeyPath,
+            "-o", 'IdentityFile=''${QEMU_METRICS_IDENTITY}''',
             "root@127.0.0.1",
             "head -n 1 /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo"
         )

@@ -52,7 +52,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File \
     "$REPOSITORY/plugins/qemu-guests/scripts/collect-resource-metrics.ps1" "$FIXTURE_BIN"
 """)
         self.assertEqual(list((self.root / 'project').iterdir()), [])
-        metrics = self.root / "user's state/metrics"
+        metrics = self.root / "user's %h ${UNSET_METRICS_FIXTURE} state/metrics"
         report = json.loads((metrics / 'latest.json').read_text(encoding='utf-8-sig'))
         self.assertEqual(report['sampling']['samples'], 1, report['sampling'])
         self.assertEqual(report['sampling']['errors'], 0)
