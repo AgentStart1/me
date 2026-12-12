@@ -119,9 +119,40 @@ printf '%s\n' "${emulator_args[@]}" "${avdmanager_args[@]}"''')
 
     def test_first_boot_can_resize_without_wipe_permission(self):
         (self.root / AVD / 'userdata-qemu.img').unlink()
+        self.write(AVD + 'config.ini', CONFIG + 'disk.dataPartition.path=<temp>\n')
         self.run_shell(START)
         self.assertNotIn('-wipe-data', self.read('args').splitlines())
         self.assertIn('disk.dataPartition.size=10G', self.read('config'))
+        self.assertIn('disk.dataPartition.path=<temp>', self.read('config'))
+        self.write(AVD + 'multiinstance.lock', '')
+        self.write(AVD + 'userdata-qemu.img', 'keep')
+        self.run_shell(START)
+        self.assertNotIn('-wipe-data', self.read('args').splitlines())
+        self.assertEqual(self.read(AVD + 'multiinstance.lock'), '')
+        self.assertEqual(self.read(AVD + 'userdata-qemu.img'), 'keep')
+
+    def test_temp_placeholder_does_not_authorize_data_loss(self):
+        (self.root / AVD / 'userdata-qemu.img').unlink()
+        for path, image, extra in [
+            ('<temp>', 'userdata-qemu.img', ''),
+            ('<temp>', 'userdata-qemu.img.qcow2', ''),
+            ('custom.img', None, ''),
+            ('<temp>', None, 'EMULATOR_VALUE_data=custom.img'),
+            ('<temp>', None, 'EMULATOR_CONFIG_disk__dataPartition__path=custom.img'),
+        ]:
+            with self.subTest(path=path, image=image, extra=extra):
+                config = CONFIG + f'disk.dataPartition.path={path}\n'
+                self.write(AVD + 'config.ini', config)
+                self.write('test.profile', self.profile + extra + '\n')
+                if image:
+                    self.write(AVD + image, 'keep')
+                result = self.run_shell(START, status=1)
+                self.assertIn('EMULATOR_ALLOW_DATA_WIPE', result.stderr)
+                self.assertEqual(self.read(AVD + 'config.ini'), config)
+                self.assert_missing('args')
+                if image:
+                    self.assertEqual(self.read(AVD + image), 'keep')
+                    (self.root / AVD / image).unlink()
 
     @unittest.skipIf(os.name == 'nt', 'native Windows Ctrl+Break is covered by test-profile-controller.py')
     def test_competing_start_is_refused_and_cancellation_joins_emulator(self):

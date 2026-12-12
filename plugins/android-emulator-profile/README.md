@@ -17,7 +17,9 @@ SDK 和 AVD 准备留在操作者环境。使用插件的项目保留标准 Andr
 
 这些脚本需要 Bash 4.3+ 和 GNU 兼容 Shell 工具。从已安装插件根目录定位绝对路径；随包配置是字面数据。SDK 安装器在项目目录外下载，遵循现有 SDK 归属，将被替换工具保存在 `cmdline-tools/previous.*` 目录。随包命令行工具版本是最低环境选择，不保证始终下载最新上游版本；已安装的更新工具会被复用。
 
-除非配置明确覆盖，启动时保留已有 `DISPLAY`。AVD 启动 guard 或原生锁被占用或处于中断状态时拒绝启动；关闭只针对自己启动的进程。手动恢复锁前，确认所有管理者已停止。新 AVD 可在首次启动前设置分区大小；调整已有或自定义 userdata 需要显式设置 `EMULATOR_ALLOW_DATA_WIPE=true`。此设置授权破坏性重置该 AVD，不应作为日常默认值。
+除非配置明确覆盖，启动时保留已有 `DISPLAY`。启动器保留每个 AVD 的启动 guard，关闭时只停止自己启动的进程。模拟器正常退出后可保留 `multiinstance.lock`。修改配置前，启动器在 Windows 检查文件共享限制和 `hardware-qemu.ini.lock/pid` 的写入占用，在 Unix 检查 `flock` 和硬件锁文件中的进程号。锁被占用、类型未知或无法确认时拒绝启动，不删除原生锁。
+
+新 AVD 尚无 userdata 时，SDK 默认的 `disk.dataPartition.path=<temp>` 允许首次设置分区大小。调整已有或自定义 userdata 的大小需要在配置中显式设置 `EMULATOR_ALLOW_DATA_WIPE=true`。此设置授权破坏性重置该 AVD，不应作为日常默认值。
 
 普通设备管理请参考当前 [Android CLI 指引](https://developer.android.com/studio/run/emulator-commandline)。随包脚本继续用于配置文件流程；核对已安装模拟器的参数，不假定每个 SDK 版本都支持相同选项。
 

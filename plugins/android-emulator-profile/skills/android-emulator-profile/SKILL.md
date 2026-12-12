@@ -65,8 +65,8 @@ python tests/test-start-avd-docker.py
 - 脚本按运行架构追加 ABI：`x86_64` 使用 `x86_64`，`aarch64`/`arm64` 使用 `arm64-v8a`；不支持的架构在创建前失败。
 - 配置文件不得定义 `ARCH`、`ABI`、`AVD_ARCH`、`AVD_ABI`、`AVDMANAGER_ABI`、`AVDMANAGER_ARCH`、`EMULATOR_ABI` 或 `EMULATOR_ARCH`。
 - 配置文件是字面数据，可带匹配的外层引号，不能作为 Shell 程序执行。
-- 竞争操作期间保留 AVD 启动 guard 和原生锁。恢复前检查中断的 guard 或锁。只停止自己管理的模拟器进程。
-- 新 AVD 在首次生成 userdata 镜像前设置分区大小。调整已有或自定义 userdata 大小需要显式设置 `EMULATOR_ALLOW_DATA_WIPE=true`；未获准擦除该 AVD 数据时，不得启用。
+- 竞争操作期间保留 AVD 启动 guard 和原生锁。正常关机后可保留 `multiinstance.lock`，直接重新启动即可。控制器在修改配置前检查占用，遇到冲突或无法确认的锁时拒绝启动。恢复前检查中断的 guard 或锁，只停止自己管理的模拟器进程。
+- 新 AVD 在首次生成 userdata 镜像前设置分区大小，保留 SDK 默认的 `disk.dataPartition.path=<temp>`。调整已有或自定义 userdata 大小需要显式设置 `EMULATOR_ALLOW_DATA_WIPE=true`；未获准擦除该 AVD 数据时，不得启用。
 
 ## 使用说明
 

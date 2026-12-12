@@ -1,6 +1,6 @@
 # Required
-AVD_NAME=tv-android-36_1-google-tv
-SYS_IMG_PKG='system-images;android-36.1;google-tv'
+AVD_NAME=tv-android-36-google-tv
+SYS_IMG_PKG='system-images;android-36;google-tv'
 
 # avdmanager create avd mappings
 AVDMANAGER_VALUE_device=tv_1080p

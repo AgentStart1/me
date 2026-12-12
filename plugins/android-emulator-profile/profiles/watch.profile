@@ -1,6 +1,6 @@
 # Required
-AVD_NAME=watch-android-36_1-android-wear
-SYS_IMG_PKG='system-images;android-36.1;android-wear'
+AVD_NAME=watch-android-36_1-android-wear-signed
+SYS_IMG_PKG='system-images;android-36.1;android-wear-signed'
 
 # avdmanager create avd mappings
 AVDMANAGER_VALUE_device=wearos_small_round

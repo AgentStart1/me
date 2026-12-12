@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from command_tree import script_command
 
@@ -156,15 +157,33 @@ def apply_config(path, values):
         Path(temporary).unlink(missing_ok=True)
 
 
+def extract_sdk(archive):
+    """Unpack in the installer's private download directory before replacing latest."""
+    with zipfile.ZipFile(archive) as tools:
+        for entry in tools.infolist():
+            if not entry.filename.startswith('cmdline-tools/'):
+                continue
+            target = Path(tools.extract(entry, archive.parent))
+            # zipfile omits Unix permissions. Restore only executable bits
+            # allowed by the extracted file's read permissions and umask.
+            if os.name != 'nt' and entry.create_system == 3 and not entry.is_dir():
+                executable = (entry.external_attr >> 16) & 0o111
+                if executable:
+                    mode = target.stat().st_mode & 0o777
+                    target.chmod(mode | (executable & (mode >> 2)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('profile', 'tool', 'args'))
+    parser.add_argument('mode', choices=('profile', 'tool', 'args', 'extract-sdk'))
     parser.add_argument('items', nargs='*')
     args = parser.parse_args()
     try:
         if args.mode == 'profile':
             for key, value in load_profile(args.items[0]).items():
                 sys.stdout.buffer.write(key.encode() + b'\0' + value.encode('utf-8') + b'\0')
+        elif args.mode == 'extract-sdk':
+            extract_sdk(native_path(args.items[0]))
         elif args.mode == 'tool':
             print(resolve_tool(args.items[0], {**os.environ, **({'ANDROID_HOME': args.items[1]} if len(args.items) > 1 and args.items[1] else {})}))
         else:
@@ -175,7 +194,7 @@ def main():
             for value in arguments(values, prefix, dash, excludes):
                 sys.stdout.buffer.write(value.encode('utf-8') + b'\0')
         return 0
-    except (OSError, ValueError, IndexError) as error:
+    except (OSError, ValueError, IndexError, zipfile.BadZipFile) as error:
         print(f'Error: {error}', file=sys.stderr)
         return 1
 

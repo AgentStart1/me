@@ -1,4 +1,5 @@
 """Offline SDK installation through the public Shell entry."""
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -18,9 +19,11 @@ done
 exit 1''')
         self.mock('sdkmanager', 'echo "sdkmanager $*" >> "$FAKE_LOG"')
         self.mock('sudo', 'echo forbidden-sudo >> "$FAKE_LOG"; exit 99')
+        self.mock('unzip', 'echo forbidden-unzip >> "$FAKE_LOG"; exit 127')
         archive_path = self.root / 'tools.zip'
         with zipfile.ZipFile(archive_path, 'w') as archive:
             entry = zipfile.ZipInfo('cmdline-tools/bin/sdkmanager')
+            entry.create_system = 3
             entry.external_attr = 0o100755 << 16
             archive.writestr(entry, '#!/bin/sh\nexit 0\n')
             archive.writestr('cmdline-tools/source.properties', 'Pkg.Revision=20.0\n')
@@ -28,8 +31,24 @@ exit 1''')
                         ANDROID_HOME=self.path(self.root / 'sdk'))
         self.write('project/commandline-tools.zip', 'project-owned')
 
-    def install(self):
-        return self.run_shell('cd "$FIXTURE/project"\nbash "$REPOSITORY/plugins/android-emulator-profile/scripts/install-sdk.sh"')
+    def install(self, status=0):
+        return self.run_shell('cd "$FIXTURE/project"\nbash "$REPOSITORY/plugins/android-emulator-profile/scripts/install-sdk.sh"', status=status)
+
+    def test_extract_without_unzip_preserves_launcher_permissions(self):
+        self.install()
+        latest = self.root / 'sdk/cmdline-tools/latest'
+        self.assertNotIn('forbidden-unzip', self.read('calls'))
+        self.assertTrue((latest / 'bin/sdkmanager').is_file())
+        if os.name != 'nt':
+            self.assertTrue(os.access(latest / 'bin/sdkmanager', os.X_OK))
+            self.assertFalse(os.access(latest / 'source.properties', os.X_OK))
+
+    def test_corrupt_archive_leaves_existing_installation_in_place(self):
+        self.write('sdk/cmdline-tools/latest/source.properties', 'Pkg.Revision=19.0\n')
+        self.write('tools.zip', 'invalid archive')
+        result = self.install(status=1)
+        self.assertIn('Failed to extract', result.stdout + result.stderr)
+        self.assertEqual(self.read('sdk/cmdline-tools/latest/source.properties'), 'Pkg.Revision=19.0\n')
 
     def test_download_preserves_project_archive_and_never_uses_sudo(self):
         self.install()
