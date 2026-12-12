@@ -42,6 +42,22 @@ class UtilityShellTests(ShellTestCase):
     def shell(self, body, *args, **kwargs):
         return self.run_shell(SOURCE + body, *args, **kwargs)
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows PowerShell metrics')
+    def test_metrics_ssh_uses_state_directory(self):
+        self.run_shell("""
+mkdir project
+cd project
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File \
+    "$REPOSITORY/plugins/qemu-guests/tests/fixtures/metrics.ps1" \
+    "$REPOSITORY/plugins/qemu-guests/scripts/collect-resource-metrics.ps1" "$FIXTURE_BIN"
+""")
+        self.assertEqual(list((self.root / 'project').iterdir()), [])
+        metrics = self.root / "user's state/metrics"
+        report = json.loads((metrics / 'latest.json').read_text(encoding='utf-8-sig'))
+        self.assertEqual(report['sampling']['samples'], 1, report['sampling'])
+        self.assertEqual(report['sampling']['errors'], 0)
+        self.assertEqual((metrics / 'known_hosts').read_text(), 'fixture')
+
     def test_template_replacement_is_literal(self):
         self.write('render.tpl', 'name={{NAME}}\nspecial={{SPECIAL}}\n')
         self.shell('render_template "$FIXTURE/render.tpl" "$FIXTURE/rendered" NAME "vm&one" SPECIAL \'a|b/c\\path\'')

@@ -41,6 +41,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Pin the PATH-selected client for this run. Both Windows and Git OpenSSH
+# accept drive paths with forward slashes. -o parses its own quoting and % tokens.
+$ssh = Get-Command ssh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$ReportPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)
+$reportDirectory = Split-Path -Parent $ReportPath
+New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
+$knownHosts = (Join-Path $reportDirectory 'known_hosts').Replace('\', '/').Replace('%', '%%').Replace("'", "'\''")
+
 # Create a new list to store metric samples.
 function New-MetricList {
     return ,([System.Collections.Generic.List[double]]::new())
@@ -149,9 +157,10 @@ while (-not (Test-Path -LiteralPath $StopFile)) {
         # --- Guest metrics via SSH ---
         # Query the guest for CPU and memory stats in a single SSH call.
         # This is more efficient than separate calls.
+        if (-not $ssh) { throw "ssh.exe was not found on PATH." }
         $sshArguments = @(
             "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=NUL",
+            "-o", "UserKnownHostsFile='$knownHosts'",
             "-o", "LogLevel=ERROR",
             "-o", "ConnectTimeout=3",
             "-p", $SshPort,
@@ -159,7 +168,7 @@ while (-not (Test-Path -LiteralPath $StopFile)) {
             "root@127.0.0.1",
             "head -n 1 /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo"
         )
-        $guestLines = @(& ssh.exe @sshArguments)
+        $guestLines = @(& $ssh.Source @sshArguments)
         if ($LASTEXITCODE -ne 0 -or $guestLines.Count -lt 3) {
             throw "Guest resource query failed with exit code $LASTEXITCODE."
         }
@@ -251,8 +260,6 @@ $report = [ordered]@{
 # --- Write the report ---
 # Use atomic write (temp file + move) to avoid partial reads.
 # The report is written in UTF-8 with depth 6 to support nested objects.
-$reportDirectory = Split-Path -Parent $ReportPath
-New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
 $temporaryReport = "$ReportPath.tmp.$PID"
 $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $temporaryReport -Encoding UTF8
 Move-Item -LiteralPath $temporaryReport -Destination $ReportPath -Force
