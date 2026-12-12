@@ -79,7 +79,7 @@ download_and_install_cmdline_tools() {
     fi
 
     mkdir -p "${ANDROID_HOME}/cmdline-tools"
-    if ! unzip -q "$archive" -d "$download_dir"; then
+    if ! profile_python extract-sdk "$archive"; then
         echo "Error: Failed to extract command-line tools"
         return 1
     fi

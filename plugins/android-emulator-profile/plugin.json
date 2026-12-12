@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "android-emulator-profile",
-  "version": "0.5.5-20261212175318",
+  "version": "0.5.5-20261212195428",
   "description": "为 Android 运行和测试准备模拟器，提供基于配置文件的 SDK、AVD 准备及只读状态预览。",
   "author": {
     "name": "Android Emulator Profile Maintainers",
