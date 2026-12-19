@@ -2,7 +2,7 @@
 
 ## 原生术语与技术选择
 
-- 优先使用 `suspend` API、`coroutineScope`、`supervisorScope`、`withContext`、`Flow`、`Channel`、`Mutex`、`Semaphore`、`StateFlow`、`SharedFlow` 和已有的应用或生命周期作用域。根据失败隔离需求，有意识地选择监督机制。
+- 优先使用 `coroutineScope`、`supervisorScope`、`withContext`、`Flow`、`Channel`、`Mutex`、`Semaphore`、`StateFlow` 和 `SharedFlow` 等协程 API。复用生命周期匹配的应用或组件作用域，根据失败隔离需求选择监督机制。
 - 优先使用 `val` 和 `val x = if (a) b else c` 这样的表达式。只读集合接口和 `val` 不保证深度不可变。
 - 新设计避免围绕原始 `Thread`、`thread`、`Runnable`、`HandlerThread`、`Executor`、`ExecutorService`、`Future` 或直接管理 Java 线程池展开。隔离必要的 Java 互操作，明确取消和关闭行为。
 - 协程路径中避免 `synchronized`、监视器锁、`wait`/`notify`/`notifyAll` 和 `ReentrantLock`。优先采用明确的状态归属、actor、不可变快照、`Mutex.withLock` 或 channel。状态更新锁内避免执行可挂起的 I/O。
@@ -10,6 +10,54 @@
 - 将 `runBlocking` 限制在小型同步边界，例如 CLI 入口、旧系统集成或无法使用协程测试 API 的测试。说明为什么难以使用挂起接口；协程测试优先使用 `runTest`。
 - 映射失败时重新抛出 `CancellationException`，`runCatching` 也会捕获它。仅切换调度器并不能让任意阻塞调用支持取消。
 - 生命周期作用域限定任务存活时间，但不能阻止旧请求在新请求之后发布结果。在状态管理者提交结果时检查请求标识或代次。
+
+## 按任务归属设计协程接口
+
+直接调用挂起成员函数或 `suspend () -> T` 类型的属性时，代码从调用方的协程上下文开始执行。把它声明为类成员不会自动绑定对象的作用域。
+
+- 由调用方管理的一次性操作，优先提供 `suspend fun`。
+- 需要随对象关闭而停止的操作，避免将挂起函数作为属性交给外部直接执行。优先提供普通函数，在对象的私有作用域中启动任务，内部仍可调用挂起函数。用 `launch` 返回 `Job`，用 `async` 返回带结果的 `Deferred<T>`。只向调用方暴露本次请求的句柄。
+
+例如，读取器只初始化一次，成功后才接受读取请求。示例使用 `kotlinx-coroutines-core`，父作用域须包含 `Job`。外部管理的 `source` 支持并发读取和协作式取消。
+
+```kotlin
+import kotlinx.coroutines.*
+
+interface ResourceSource {
+    suspend fun prepare()
+    suspend fun read(key: String): String
+}
+
+class ResourceReader(parent: CoroutineScope, private val source: ResourceSource) {
+    private val lifetime = SupervisorJob(parent.coroutineContext.job)
+    private val scope = CoroutineScope(parent.coroutineContext + lifetime)
+    private val setup = scope.async(start = CoroutineStart.LAZY) { source.prepare() }
+
+    fun initialize(): Deferred<Unit> {
+        check(lifetime.isActive) { "Reader closed" }
+        return scope.async { setup.await() }
+    }
+
+    fun isReady(): Boolean = setup.isCompleted && !setup.isCancelled && lifetime.isActive
+
+    fun resolve(key: String): Deferred<String> {
+        check(isReady()) { "Reader is not ready" }
+        return scope.async { source.read(key) }
+    }
+
+    fun close() = lifetime.cancel()
+
+    suspend fun awaitClosed() = lifetime.join()
+}
+```
+
+- 调用 `reader.initialize().await()` 确认初始化成功。各次调用共享 `setup`，分别取得等待句柄，取消一个句柄不会中断已开始的共享初始化。
+- `isCompleted` 包含失败和取消，判断就绪时还要排除 `isCancelled`。未就绪时 `resolve()` 直接抛出 `IllegalStateException`。读取开始后，取消等待者不会自动停止读取，调用方可以通过返回句柄的 `cancel()` 取消该次读取。
+- 即使从未初始化或初始化失败，也要在使用结束时调用 `reader.close()`。它可以重复调用，只取消读取器自己的任务。父作用域仍可运行，父作用域取消也会向下传播。
+- Android 中，若读取器归 Activity 所有，可在 [`Activity.onDestroy()`](https://developer.android.com/reference/android/app/Activity#onDestroy()) 直接调用 `reader.close()`，无需启动协程或阻塞主线程。需要确认清理结束时，再从读取器作用域外的有效协程调用 `reader.awaitClosed()`。
+- 在任务的 `finally` 中释放本次操作取得的资源。确需挂起清理时，将 `withContext(NonCancellable)` 限制在必要的清理步骤内，并保证调度器仍可用。即使没有人调用 [`join()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-job/join.html) 或等待者被取消，子任务仍会完成清理。`source` 由外部管理。
+
+本例用 `SupervisorJob` 隔离各次请求的失败，调用方用 `Deferred.await()` 获取结果或观察异常。任务被取消或等待者自身被取消时，`await()` 抛出 `CancellationException`。`Job.join()` 只等待结束，不会转抛目标任务的失败或取消。
 
 ## 状态与文档
 
@@ -32,4 +80,4 @@ sealed interface LoadState<out T> {
 
 优先使用已有挂起 API。单次回调 API 使用 `suspendCancellableCoroutine`，配合取消清理和能安全处理竞态、最多恢复一次的协议；单独检查 `isActive` 与恢复操作并不构成原子操作。取消时注销回调，释放取消后才交付的资源。重复监听事件使用 `callbackFlow` 和 `awaitClose`，按事件约定选择缓冲方式并处理 `trySend` 失败。适配层放在 API 边界，让调用流程保持顺序式挂起代码的形式。
 
-官方参考：[Kotlin 取消与超时](https://kotlinlang.org/docs/cancellation-and-timeouts.html)。
+官方参考有 [CoroutineScope](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-scope/)、[launch](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/launch.html)、[async](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/async.html) 和 [Kotlin 取消与超时](https://kotlinlang.org/docs/cancellation-and-timeouts.html)。

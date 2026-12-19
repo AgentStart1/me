@@ -11,6 +11,68 @@
 
 使用 XML 文档注释说明取消令牌的管理责任、执行上下文要求、错误和释放约定。通过受控任务完成验证取消与失败的区别、清理、UI 上下文和乱序结果。
 
+## 按任务归属设计异步接口
+
+只服务于当前请求时，用 `await read(requestToken)` 将调用方的取消令牌传给底层。多个调用方共享一次读取时，读取器用自己的令牌启动工作，调用方的令牌只传给 [`WaitAsync`](https://learn.microsoft.com/en-us/dotnet/api/system.threading.tasks.task-1.waitasync?view=net-10.0)。下面的示例使用 .NET 8+。
+
+```csharp
+#nullable enable
+using System;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Threading.Tasks;
+
+sealed class ResourceReader : IAsyncDisposable
+{
+    private readonly CancellationTokenSource stop = new();
+    private readonly TaskCompletionSource closing =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Task<string> work;
+    private readonly Task<ExceptionDispatchInfo?> closed;
+
+    public ResourceReader(Func<CancellationToken, Task<string>> read)
+    {
+        try { work = read(stop.Token); }
+        catch { stop.Dispose(); throw; }
+        closed = FinishAsync();
+    }
+
+    public Task<string> ResolveAsync(CancellationToken waiter = default)
+    {
+        ObjectDisposedException.ThrowIf(closing.Task.IsCompleted, this);
+        return work.WaitAsync(waiter);
+    }
+
+    public void Close() => closing.TrySetResult();
+
+    public async Task WaitClosedAsync(CancellationToken waiter = default)
+    {
+        var failure = await closed.WaitAsync(waiter).ConfigureAwait(false);
+        failure?.Throw();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Close();
+        return new ValueTask(WaitClosedAsync());
+    }
+
+    private async Task<ExceptionDispatchInfo?> FinishAsync()
+    {
+        await closing.Task.ConfigureAwait(false);
+        try { await Task.WhenAll(stop.CancelAsync(), work).ConfigureAwait(false); }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == stop.Token) { }
+        catch (Exception ex) { return ExceptionDispatchInfo.Capture(ex); }
+        finally { stop.Dispose(); }
+        return null;
+    }
+}
+```
+
+同步回调只需调用 `reader.Close()`。首次调用立即拒绝新请求，唤醒构造时安排好的 `FinishAsync()`。它等待 [`CancelAsync()`](https://learn.microsoft.com/en-us/dotnet/api/system.threading.cancellationtokensource.cancelasync?view=net-8.0) 的回调和读取任务都结束后才释放令牌源。读取须响应令牌，运行时和读取依赖的执行上下文须保持可用。
+
+按需调用 `await reader.WaitClosedAsync(waiter)`。取消 `waiter` 只停止这次等待。`FinishAsync()` 处理自有令牌引发的预期取消，将其他异常保存为关闭结果，后来等待时仍会抛出。使用 `await using` 时，`DisposeAsync()` 发起关闭并等待同一个任务。
+
 ## 回调与事件适配
 
 优先使用基于 task 的 API。通过 `TaskCompletionSource<T>` 适配单次事件或回调；合适时使用 `RunContinuationsAsynchronously`，通过 `TrySetResult`/`TrySetException`/`TrySetCanceled` 处理终止路径之间的竞态，并管理取消注册。处理事件注册前已取消的情况；完成时退订并释放注册，包括同步回调的情况。重复事件使用 `IAsyncEnumerable<T>` 或 `Channel<T>`，明确容量、溢出或背压策略及释放语义。`async void` 仅用于框架要求的事件处理函数，并在该处处理错误；内部流程应返回 task。

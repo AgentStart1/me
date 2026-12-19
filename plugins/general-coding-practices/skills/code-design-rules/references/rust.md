@@ -17,6 +17,71 @@ enum LoadState<T, E> {
 
 使用穷尽的 `match`。仅当缺失值合法时，才在 `Success` 内使用 `Option<T>`；不要靠 `unwrap` 补救无效的状态模型。使用 rustdoc（`///`）说明所有权、取消安全性、panic 和错误行为，以及运行时要求。使用运行时支持的测试控制机制，验证关闭、future 被丢弃时的行为、所管理任务的完成和被取代的结果。
 
+## 按任务归属设计异步接口
+
+只服务于当前请求时，直接在调用方执行 `source.read(key).await`。共享读取需要异步释放资源时，让同一个 Tokio 任务负责读取和收尾。示例在启用 `rt`、`macros` 和 `sync` 的运行时中创建读取器。`read` 必须能安全地被丢弃，`release` 在被轮询时才开始释放资源。
+
+```rust
+use std::{future::Future, io};
+use tokio::{
+    sync::{oneshot, watch},
+    task::{JoinError, JoinHandle},
+};
+
+struct ResourceReader {
+    stop: Option<oneshot::Sender<()>>,
+    worker: JoinHandle<io::Result<()>>,
+    result: watch::Receiver<Option<io::Result<String>>>,
+}
+
+impl ResourceReader {
+    fn new(
+        read: impl Future<Output = io::Result<String>> + Send + 'static,
+        release: impl Future<Output = io::Result<()>> + Send + 'static,
+    ) -> Self {
+        let (stop, mut stopping) = oneshot::channel();
+        let (tx, result) = watch::channel(None);
+        let worker = tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = &mut stopping => {}
+                value = read => {
+                    tx.send_replace(Some(value));
+                    let _ = stopping.await;
+                }
+            }
+            drop(tx);
+            release.await
+        });
+        Self {
+            stop: Some(stop),
+            worker,
+            result,
+        }
+    }
+
+    fn subscribe(&self) -> Option<watch::Receiver<Option<io::Result<String>>>> {
+        self.stop.as_ref().map(|_| self.result.clone())
+    }
+
+    fn close(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+
+    fn wait_closed(self) -> impl Future<Output = Result<io::Result<()>, JoinError>> {
+        self.worker
+    }
+}
+```
+
+同步代码可以直接调用 `reader.close()`，无需进入运行时。首次调用取走发送端，此后 `subscribe()` 返回 `None`。读取中收到信号时，[`select!`](https://docs.rs/tokio/latest/tokio/macro.select.html) 丢弃读取 future，再执行 `release`。读取先完成时，任务发布结果后等待关闭。丢弃读取器也会关闭发送端。
+
+接收端用 `rx.wait_for(Option::is_some).await` 等待读取结果，不跨 `.await` 持有返回的借用。通道关闭只表示不会再发布结果。
+
+先调用 `close()`，需要确认释放完成时再调用 `reader.wait_closed().await`，检查任务和释放结果。`wait_closed(self)` 消耗读取器，直接交出可等待的 [`JoinHandle`](https://docs.rs/tokio/latest/tokio/task/struct.JoinHandle.html)，避免等待时仍持有关闭信号的发送端。取消等待会丢弃句柄，收尾任务仍由运行时驱动。保持运行时运转至收尾结束，不要对收尾任务调用 `abort()`。
+
 ## 回调与监听器适配
 
 优先使用原生 future API。通过运行时的 oneshot channel 桥接单次回调，等待其接收端；转交或保护发送端，确保只有一个回调能完成它。定义接收端或 future 被丢弃时的清理，并释放迟到回调交付的资源。重复事件使用 stream 或有明确管理者的 channel，定义容量、背压策略和退订或关闭行为。不要阻塞运行时工作线程等待回调，以模拟异步返回值。

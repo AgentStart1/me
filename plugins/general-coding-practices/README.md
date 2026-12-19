@@ -1,8 +1,8 @@
 # 通用编码实践插件
 
-本插件提供项目协作规则，以及面向 README 和项目指引的文档维护规则。插件根目录还包含可移植、兼容 Claude 的文档 agent 提示词。
+本插件提供项目协作、代码设计和文档维护规则。插件根目录还包含可移植、兼容 Claude 的文档 agent 提示词。
 
-协作 skill 适用于各类项目开发任务；代码设计指引聚焦控制流、异步任务管理和状态模型。文档指引适用于文档维护请求，以及影响已记录行为或流程的变更。仅修改内部实现且现有说明仍然准确时，不必修改文档。
+协作 skill 适用于各类项目开发任务。代码设计指引涵盖函数与类的选择、对象生命周期、控制流、异步任务管理和状态模型。文档指引适用于文档维护请求，以及影响已记录行为或流程的变更。仅修改内部实现且现有说明仍然准确时，不必修改文档。
 
 ## 使用项目的独立性
 
@@ -24,7 +24,11 @@ skill 委派给随包提供的 Claude agent 时，父 agent 必须等待所需�
 
 ## 代码设计指引
 
-`code-design-rules` skill 涵盖可读控制流、回调和监听器适配、状态建模及并发。它提供共享原则，只加载相关的平台参考：Kotlin/Android、Swift、TypeScript/JavaScript、Python/asyncio、Rust 和 C#/.NET。各参考将原则对应到原生 API、状态类型、文档规范和验证实践。
+[代码设计规则](skills/code-design-rules/SKILL.md) 说明何时用顶层函数、何时用类封装字段，以及如何由对象管理资源并决定何时接受请求。设计异步接口时，先确定[谁负责终止任务](skills/code-design-rules/SKILL.md#任务管理与并发)。
+
+各平台参考用资源读取示例说明如何[分开发起关闭与等待完成](skills/code-design-rules/SKILL.md#发起关闭与等待完成)。同步回调可以直接发起关闭，对象负责完成清理，调用方按需等待。按项目查阅对应的示例、状态类型、文档规范和验证实践。
+
+[Kotlin / Android](skills/code-design-rules/references/kotlin.md#按任务归属设计协程接口) · [Swift](skills/code-design-rules/references/swift.md#按任务归属设计异步接口) · [TypeScript / JavaScript](skills/code-design-rules/references/typescript-javascript.md#按任务归属设计异步接口) · [Python / asyncio](skills/code-design-rules/references/python.md#按任务归属设计异步接口) · [Rust / Tokio](skills/code-design-rules/references/rust.md#按任务归属设计异步接口) · [C# / .NET](skills/code-design-rules/references/csharp.md#按任务归属设计异步接口)
 
 此插件取代 `kotlin-coding-practices` 及其 `kotlin-project-rules` skill。更新插件市场后，安装或更新 `general-coding-practices`，并通过客户端插件管理器移除已停用的 Kotlin 插件。显式 skill 引用改为 `code-design-rules`。Kotlin 协程、密封状态和 KDoc 指引保留在 Kotlin 参考中。安装同步后的更新后，开启新的 Codex 对话。
 
