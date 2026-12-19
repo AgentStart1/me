@@ -16,6 +16,56 @@ type LoadState<T> =
 
 TypeScript 使用可辨识联合类型和穷尽的 `switch`/`never` 检查。JavaScript 使用带标签的对象，并在边界验证必需字段；JSDoc 可以描述变体，但不会在运行时强制执行。通过已有 store、reducer 或管理者发布完整快照。用 JSDoc/TSDoc 记录取消和订阅约定。使用受控 promise 和模拟计时器验证，包括释放后才完成以及请求乱序的情况。
 
+## 按任务归属设计异步接口
+
+只服务于当前请求时，用 `await readText(url, request.signal)` 将请求方的取消信号传给 `fetch`。读取函数无需保存实例字段，可以写成 TypeScript 顶层函数。
+
+```typescript
+async function readText(url: URL, signal: AbortSignal): Promise<string> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return response.text();
+}
+```
+
+多个调用方共享一次读取时，用 `new ResourceReader(signal => readText(url, signal))` 让读取器控制取消。以下 JavaScript 示例用 JSDoc 标明类型。
+
+```javascript
+class ResourceReader {
+  #stop = new AbortController();
+  #settled;
+
+  /** @param {(signal: AbortSignal) => Promise<string>} read */
+  constructor(read) {
+    this.#settled = Promise.allSettled([read(this.#stop.signal)]);
+  }
+
+  async resolve() {
+    this.#stop.signal.throwIfAborted();
+    const [result] = await this.#settled;
+    if (result.status === "rejected") throw result.reason;
+    this.#stop.signal.throwIfAborted();
+    return result.value;
+  }
+
+  close() {
+    this.#stop.abort();
+  }
+
+  async waitClosed() {
+    const [result] = await this.#settled;
+    return result;
+  }
+}
+```
+
+构造时就用 [`allSettled`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled) 记录读取结果，避免首个等待者到来前发生未处理的拒绝。同步回调直接调用 `reader.close()`。中止信号立即生效，重复调用不会重复触发中止。底层操作须响应信号，在自己的 `finally` 中完成必要清理后再结束。
+
+需要确认结束时，再调用 `await reader.waitClosed()`，检查返回的 `status` 和失败时的 `reason`。放弃等待或等待超时不会影响清理。事件循环必须继续运行，不能依赖页面卸载后仍有机会执行异步代码。
+
 ## 回调与监听器适配
 
 优先使用原生 promise API。只在集成边界将单次回调封装为 promise；只结算一次，并显式释放监听器和资源。promise 已结算并不会阻止迟到的回调产生副作用。支持时接入 `AbortSignal`，包括信号已中止的情况，并在完成时移除中止和事件监听器。重复事件使用异步可迭代对象或现有流抽象，限定缓冲容量或定义溢出策略，并在提前退出迭代时清理。DOM 和框架处理函数保留为入口，调用连贯的异步流程。
