@@ -64,10 +64,29 @@ class GuestTests(unittest.TestCase):
     def test_appium_tunnel_is_authenticated_loopback_only(self):
         spec = importlib.util.spec_from_file_location('connect_appium', SCRIPTS / 'connect-appium.py')
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-        args = module.command(self.config())
+        config = self.config()
+        home = Path(config['state_dir'])
+        home.mkdir()
+        (home / 'known_hosts').touch()
+        child = Mock()
+        child.poll.return_value = None
+        def started(command, **kwargs):
+            kwargs['stderr'].write(b'Local forwarding listening on localhost\nEntering interactive session.')
+            kwargs['stderr'].flush()
+            return child
+        def wait(timeout=None):
+            self.assertTrue((home / 'test-environment.lock').is_dir())
+            child.poll.return_value = 0
+            return 0
+        child.wait.side_effect = wait
+        with patch('guest_reuse.ready_record'), patch('subprocess.Popen', side_effect=started) as ssh:
+            self.assertEqual(module.main([str(self.profile)]), 0)
+        self.assertFalse((home / 'test-environment.lock').exists())
+        args = ssh.call_args.args[0]
         self.assertEqual(args[args.index('-L') + 1], '127.0.0.1:24730:127.0.0.1:4723')
         self.assertIn('ExitOnForwardFailure=yes', args)
-        self.assertNotIn('StrictHostKeyChecking=no', args)
+        self.assertIn('StrictHostKeyChecking=yes', args)
+        self.assertIn(vm.known_hosts_option(home / 'known_hosts'), args)
         self.assertEqual(args[-1], 'developer@127.0.0.1')
 
     def test_acceptance_polls_cloud_init_without_orphan_waiters(self):
@@ -75,7 +94,17 @@ class GuestTests(unittest.TestCase):
         self.assertNotIn('--wait', command[-1])
         self.assertIn('status --format=json', command[-1])
         self.assertIn('StrictHostKeyChecking=accept-new', command)
-        self.assertIn('UserKnownHostsFile=' + str(self.root / 'known_hosts'), command)
+        self.assertIn(vm.known_hosts_option(self.root / 'known_hosts'), command)
+
+    def test_openssh_parses_one_pin_path_with_spaces_and_hash(self):
+        import shutil
+        if not shutil.which('ssh'):
+            self.skipTest('OpenSSH configuration parser unavailable')
+        home = self.root / 'test  #guest'
+        pin = str(home / 'known_hosts')
+        result = subprocess.run(['ssh', '-G', '-F', 'none', '-o', vm.known_hosts_option(pin), '127.0.0.1'],
+                                capture_output=True, text=True, check=True)
+        self.assertIn('userknownhostsfile ' + pin, result.stdout.splitlines())
 
     def test_unknown_configuration_rejected(self):
         with self.assertRaisesRegex(ValueError, 'Unknown'):

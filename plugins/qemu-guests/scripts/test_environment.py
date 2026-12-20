@@ -12,7 +12,7 @@ import urllib.request
 
 from guest_config import load as guest_config
 from guest_packages import ensure_packages
-from guest_reuse import ready_record, required_packages
+from guest_reuse import reserve_guest, required_packages
 from test_command_tree import TestCommandTree as CommandTree
 from test_appium_proxy import AppiumProxy
 from test_environment_config import load
@@ -48,9 +48,7 @@ def run(config, command, owner=None):
                 raise ValueError('Transparent launch requires a Windows or Linux guest')
             if guest['os'] == 'windows' and os.name != 'nt':
                 raise ValueError('Transparent Windows launches currently require a Windows host')
-            owner.acquire_lease(guest['state_dir'])
-            owner.checkpoint()
-            ready_record(guest)
+            reserve_guest(owner, guest)
             packages = ()
             if 'requirements' in config:
                 from test_requirements import load as load_requirements
@@ -67,7 +65,7 @@ def run(config, command, owner=None):
             owner.callback(transport.close)
             owner.checkpoint()
             if packages:
-                ensure_packages(transport, packages)
+                ensure_packages(transport, packages, owner)
                 owner.checkpoint()
             port = free_port()
             transport.forward(['-L', f'127.0.0.1:{port}:127.0.0.1:{getattr(transport, "appium_port", 4723)}'])

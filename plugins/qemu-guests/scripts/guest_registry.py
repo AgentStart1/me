@@ -65,7 +65,8 @@ def state(item):
     try:
         record_path = home / 'running.json'
         if not record_path.exists():
-            retained = (home / 'session.lock').exists() or (home / 'test-environment.lock').exists()
+            retained = ((home / 'session.lock').exists() or (home / 'test-environment.lock').exists()
+                        or any(home.glob('stop-*.json')))
             return ('recovery-required' if retained else 'stopped'), None
         record = json.loads(record_path.read_text())
         if (not record['identity'] or not re.fullmatch(r'[a-zA-Z0-9_-]+', record['token'])

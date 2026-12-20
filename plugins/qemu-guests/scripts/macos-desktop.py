@@ -14,13 +14,14 @@ import time
 import traceback
 
 from guest_config import load as guest_config
+import guest_reuse
 from macos_console import MacConsole
 from macos_desktop_plan import load as desktop_plan
 from macos_native import NativeClient, NativeError, qualify
 from macos_permissions import PermissionRepair
 from macos_wda import listener as wda_process, restart as restart_wda
 from macos_windows import inventory as finder_windows
-from process_identity import identity, owns_listeners, write_record
+from process_identity import write_record
 from test_cli_lifecycle import CliSignalScope
 from test_cancellation import is_cancellation
 from test_cleanup_diagnostics import report_cleanup
@@ -29,19 +30,6 @@ from test_guest_transport import GuestTransport
 
 MAC2_PREFLIGHT = (Path(__file__).resolve().parents[1] /
                  'templates/guests/verify-mac2.cjs.tpl').read_bytes()
-
-
-def verified_record(config):
-    home = Path(config['state_dir'])
-    record = json.loads((home / 'running.json').read_text())
-    supervisor = json.loads((home / 'session.lock/owner.json').read_text())
-    ports = {config['ssh_port'], config['qmp_port']}
-    if (record.get('identity') is None or supervisor.get('identity') is None or
-            identity(record['pid']) != record['identity'] or
-            identity(supervisor['pid']) != supervisor['identity'] or
-            record['token'] != supervisor['token'] or not owns_listeners(record['pid'], ports)):
-        raise RuntimeError('Guest ownership or loopback listeners cannot be verified')
-    return record
 
 
 def shell(transport, command, *, data=None, timeout=120):
@@ -57,10 +45,7 @@ def prepare(transport, config, plan):
         existing = shell(transport, 'if [ -f ' + shlex.quote(remote) + ' ]; then shasum -a 256 ' +
                          shlex.quote(remote) + '; fi').decode().split()
         if not existing or existing[0] != item.sha256:
-            known = str(Path(config['state_dir']) / 'known_hosts')
-            transport.run(['scp', '-q', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                           '-o', 'UserKnownHostsFile=' + known, '-i', config['access_key'], '-P',
-                           str(config['ssh_port']), str(item.source), transport.target + ':' + remote],
+            transport.run([*transport.scp(), str(item.source), transport.target + ':' + remote],
                           timeout=3600, operation='prepared artifact transfer')
             digest = shell(transport, 'shasum -a 256 ' + shlex.quote(remote)).decode().split()[0]
             if digest != item.sha256:
@@ -126,10 +111,7 @@ def run(action, config, plan, force_repair=False, owner=None):
     if config['os'] != 'macos' or not config['graphical']:
         raise ValueError('A graphical macOS guest is required')
     home = Path(config['state_dir'])
-    if not (home / 'known_hosts').is_file():
-        raise ValueError('Authenticated guest host keys must be pinned before desktop provisioning')
     output = home / 'macos-desktop'
-    output.mkdir(mode=0o700, exist_ok=True)
     state = output / 'state.json'
     owner = TestEnvironmentOwner(home) if owner is None else owner
     stage = 'guest-reservation'
@@ -145,7 +127,7 @@ def run(action, config, plan, force_repair=False, owner=None):
             publish_failure(error)
             return
         try:
-            final_record = verified_record(config)
+            final_record = guest_reuse.ready_record(config)
             if any(final_record[key] != record[key] for key in ('pid', 'identity', 'token')):
                 raise RuntimeError('Guest process changed during desktop qualification')
             receipt = {'phase': 'prepared' if action == 'prepare' else 'ready', 'plan_sha256': plan.digest,
@@ -156,12 +138,11 @@ def run(action, config, plan, force_repair=False, owner=None):
             raise
 
     with owner:
-        if owner.path is None:
-            owner.acquire_lease(home)
+        record = guest_reuse.reserve_guest(owner, config)
+        output.mkdir(mode=0o700, exist_ok=True)
         owner.on_drained(publish)
         write_record(state, {'phase': 'checking', 'plan_sha256': plan.digest})
         stage = 'guest-identity'
-        record = verified_record(config)
         transport = GuestTransport(config, output)
         owner.callback(transport.close)
         build = shell(transport, 'sw_vers -buildVersion').decode().strip()

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import subprocess
 
 from guest_desktop import validate
 from guest_registry import registered, state
@@ -44,11 +45,28 @@ def check_registration(config, home):
     item = registered(home)
     if item and (item['os'] != config['os'] or item['graphical'] != config['graphical']):
         raise ValueError('Registered OS or desktop mode differs; use a separate state_dir')
+    pins = home / 'known_hosts'
+    if item and item['ssh_port'] != config['ssh_port'] and pins.is_file() and not config.get('acceptance'):
+        # OpenSSH keys are scoped to the loopback port. Respect deliberate key
+        # migrations (including hashed names) without accepting a new key on trust.
+        port = config['ssh_port']
+        address = '127.0.0.1' if port == 22 else f'[127.0.0.1]:{port}'
+        if subprocess.run(['ssh-keygen', '-F', address, '-f', str(pins)],
+                          capture_output=True, timeout=10).returncode:
+            raise ValueError('SSH port changed without a matching host pin; restore the port or verify the key')
 
 
 def differences(before, after):
     return sorted(k for k in before.keys() | after.keys()
                   if k not in before or k not in after or before[k] != after[k])
+
+
+def _normalized_digests(record):
+    result = dict(record)
+    for key in ('media_sha256', 'appium_sha256'):
+        if isinstance(result.get(key), str) and re.fullmatch('[a-fA-F0-9]{64}', result[key]):
+            result[key] = result[key].lower()
+    return result
 
 
 def installation_record(config):
@@ -57,13 +75,15 @@ def installation_record(config):
               'appium_sha256': config.get('appium', {}).get('sha256')}
     if config.get('qemu_runtime') in {'virgl-whpx', 'reims-whpx'}:
         record['graphics_backend'] = config['qemu_runtime'].removesuffix('-whpx')
-    return record
+    return _normalized_digests(record)
 
 
 def check_installation(config, home):
     if not (home / 'disk.qcow2').is_file() or not (home / 'installation.json').is_file():
         raise ValueError('No initialized disk; run install first')
     actual = json.loads((home / 'installation.json').read_text())
+    if isinstance(actual, dict):
+        actual = _normalized_digests(actual)
     expected = installation_record(config)
     # Original installers supported only x86_64 with Appium and recorded
     # virgl explicitly. Do not infer newly added capabilities on old disks.
@@ -131,16 +151,35 @@ def required_packages(home, requested, system):
     return tuple(requested['desktop']['packages'])
 
 
+def reserve_guest(owner, config):
+    """Keep admission and every guest operation inside the caller's lease."""
+    home = Path(config['state_dir'])
+    if owner.path is None:
+        owner.acquire_lease(home)
+    elif owner.path != home / 'test-environment.lock':
+        raise RuntimeError('Test reservation belongs to a different guest')
+    owner.checkpoint()
+    # The active borrower still needs ready_record() for report collection.
+    if (home / 'session.lock/draining').exists():
+        raise RuntimeError('Guest supervisor is draining; refusing a new test')
+    return ready_record(config)
+
+
 def ready_record(config):
     """Recheck the registered, supervised listener while holding the test lease."""
     home = Path(config['state_dir'])
     check_scope(home)
     item = registered(home)
     phase, record = state(item) if item else ('unknown', None)
+    ports = {config['ssh_port']}
+    if config['os'] == 'macos':
+        # Desktop recovery also sends console input through QMP.
+        ports.add(config['qmp_port'])
     if (phase != 'ready' or item['os'] != config['os'] or item['ssh_port'] != config['ssh_port']
             or item['graphical'] != config['graphical']
-            or (home / ('stop-' + record['token'] + '.json')).exists()
-            or not owns_listeners(record['pid'], [config['ssh_port']])
+            or (config['os'] == 'macos' and item.get('qmp_port') != config['qmp_port'])
+            or any(home.glob('stop-*.json'))
+            or not owns_listeners(record['pid'], ports)
             or state(item) != (phase, record)):
         raise RuntimeError('The configured work guest must be ready and own its SSH listener')
     check_installation(config, home)

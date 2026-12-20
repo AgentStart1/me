@@ -2,7 +2,6 @@
 """Run a foreground Ubuntu test with prebuilt files in a private user service."""
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import re
 import shlex
@@ -11,7 +10,8 @@ import uuid
 
 from guest_config import load
 from guest_packages import ensure_packages
-from guest_reuse import ready_record
+import guest_reuse
+from process_identity import write_record
 from test_cleanup_diagnostics import report_cleanup
 from test_cli_lifecycle import CliSignalScope
 from test_environment_owner import TestEnvironmentOwner
@@ -25,7 +25,9 @@ def digest(path):
 
 def validate_files(sources, reports):
     names = [source.name for source in sources] + reports + ['stdout.log', 'stderr.log', 'transport-error.log', 'exit-code.txt', 'runtime', 'recovery.json']
-    if (any(not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._+-]*', name) for name in names)
+    if (any(not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._+-]*', name) or name.endswith('.')
+            or re.fullmatch(r'(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])', name.partition('.')[0])
+            for name in names)
             or len({name.lower() for name in names}) != len(names)):
         raise ValueError('Use distinct simple file names for native artifacts and reports')
     if any(not source.is_file() for source in sources):
@@ -40,25 +42,26 @@ def run(args, owner):
     validate_files(sources, args.report)
     output = args.output_dir.resolve()
     with owner:
-        owner.acquire_lease(config['state_dir'])
-        session = ready_record(config)
+        session = guest_reuse.reserve_guest(owner, config)
         output.mkdir(mode=0o700)
         transport = GuestTransport(config, output / 'transport')
         owner.callback(transport.close)
 
-        def shell(command, timeout=30):
-            if ready_record(config) != session:
+        def checked_command(command):
+            if guest_reuse.ready_record(config) != session:
                 raise RuntimeError('Guest session changed during native test')
-            return transport.run([*transport.ssh(), transport.target, command], timeout=timeout).strip()
+            return [*transport.ssh(), transport.target, command]
+
+        def shell(command, timeout=30):
+            return transport.run(checked_command(command), timeout=timeout).strip()
 
         shell('systemctl --user show --property=Version >/dev/null && systemd-run --help | grep -q expand-environment')
-        ensure_packages(transport, args.package)
+        ensure_packages(transport, args.package, owner)
         owner.checkpoint()
-        # Use only a fresh, verified directory. Never clean a project or shared cache.
-        root = shell('mktemp -d /tmp/qemu-test.XXXXXXXXXX').decode()
-        if not re.fullmatch(r'/tmp/qemu-test\.[A-Za-z0-9]{10}', root):
-            raise RuntimeError('Invalid private guest directory')
-        unit = 'qemu-test-' + uuid.uuid4().hex + '.service'
+        # Know the exact target even if SSH loses the mkdir acknowledgement.
+        token = uuid.uuid4().hex
+        root = '/tmp/qemu-test.' + token
+        unit = 'qemu-test-' + token + '.service'
         recovery = output / 'recovery.json'
         reports_pending = False
 
@@ -73,8 +76,13 @@ def run(args, owner):
             shell(f'rm -rf -- {root}')
             recovery.unlink(missing_ok=True)
 
-        owner.callback(cleanup)
-        recovery.write_text(json.dumps({'directory': root, 'unit': unit}), encoding='utf-8')
+        create = checked_command(f'mkdir -m 700 -- {root} && printf %s {root}')
+        write_record(recovery, {'directory': root, 'unit': unit})
+        with owner.guest_mutation():
+            if transport.run(create, timeout=30).strip() != root.encode():
+                raise RuntimeError('Unconfirmed private guest directory')
+            # A collision or ambiguous response never authorizes deletion.
+            owner.callback(cleanup)
         for source in sources:
             target = root + '/' + source.name
             expected = digest(source)

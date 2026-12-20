@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Supervised, concurrent work VMs; the Alpine Docker backend is independent."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,9 @@ from guest_registry import register, state
 from guest_reuse import (check_endpoints, check_idle, check_installation, check_registration, check_scope,
                          installation_record, required_packages)
 from guest_packages import ensure_packages
-from test_guest_transport import GuestTransport
+from test_cli_lifecycle import CliSignalScope
+from test_environment_owner import TestEnvironmentOwner
+from test_guest_transport import GuestTransport, known_hosts_option
 from process_identity import identity, owns_listeners, terminate, write_record
 from resource_ownership import Cancelled, defer_cancellation, signals
 
@@ -107,9 +110,18 @@ def acceptance(config, home):
         remote = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/ProgramData/qemu-guests/verify.ps1'
     policy = 'yes' if (home / 'known_hosts').is_file() else 'accept-new'
     return ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=' + policy,
-            '-o', 'UserKnownHostsFile=' + str(home / 'known_hosts'), '-o', 'ConnectTimeout=3',
+            '-o', known_hosts_option(home / 'known_hosts'), '-o', 'ConnectTimeout=3',
             '-i', config['access_key'], '-p', str(config['ssh_port']),
             config['ssh_user'] + '@127.0.0.1', remote]
+
+
+def acceptance_passed(config, home):
+    # Only the read-only acceptance probe may time out and be retried.
+    with open(home / 'acceptance.log', 'ab') as log:
+        try:
+            return subprocess.run(acceptance(config, home), stdout=log, stderr=log, timeout=15).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
 
 
 def runtime_checks(config, home):
@@ -120,16 +132,84 @@ def runtime_checks(config, home):
     return packages
 
 
-def prepare_runtime(config, home, packages):
-    if not packages:
-        return
+def reserve_if_idle(owner, home):
+    try:
+        owner.acquire_lease(home)
+    except FileExistsError:
+        if owner.path is not None:
+            raise  # Failure publishing our own reservation, not contention.
+        return False
+    return True
+
+
+def prepare_runtime(config, home, packages, owner):
+    """Return zero on success or one for contention before any SSH work."""
     if not (home / 'known_hosts').is_file():
         raise RuntimeError('Cannot prepare runtime without a pinned SSH host key')
-    transport = GuestTransport(config, home / 'session')
+    with owner:
+        if not reserve_if_idle(owner, home) or any(home.glob('stop-*.json')):
+            return 1
+        transport = GuestTransport(config, home / 'session')
+        owner.callback(transport.close)
+        ensure_packages(transport, packages, owner)
+        return 0
+
+
+@contextmanager
+def finish_supervision():
+    """Complete teardown without letting a later signal replace an accepted cancellation."""
+    original = sys.exc_info()[1]
     try:
-        ensure_packages(transport, packages)
-    finally:
-        transport.close()
+        with defer_cancellation():
+            yield
+    except Cancelled:
+        if not isinstance(original, Cancelled):
+            raise
+
+
+def recovery_notice(message):
+    try:
+        print(message, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass  # A closed diagnostic pipe must not abandon a live guest.
+
+
+def drain_guest(home, record, child, runtime_owner):
+    """Serialize supervisor cancellation with borrowers, including remote writes.
+
+    A retained startup lease also needs explicit stop after recovery.
+    Ownership, not successful status publication, decides this.
+    """
+    request = home / ('stop-' + record['token'] + '.json')
+    recovery = runtime_owner is not None and runtime_owner.lease_retained
+    if recovery:
+        try:
+            write_record(home / 'running.json', {**record, 'phase': 'runtime-uncertain'})
+        except OSError:
+            recovery_notice('Cannot publish recovery status. Guest is still supervised.')
+        recovery_notice('Runtime lease retained. Verify APT and dpkg before stopping the guest.')
+    elif record['phase'] in {'ready', 'paused'}:
+        # Close admission before waiting. Do not invalidate the running
+        # identity needed for a current borrower's final verified cleanup.
+        (home / 'session.lock/draining').touch()
+    stopping = False
+    while child.poll() is None:
+        try:
+            if not recovery or request.exists():
+                with TestEnvironmentOwner() as owner:
+                    if reserve_if_idle(owner, home):
+                        if not recovery or json.loads(request.read_text()).get('force'):
+                            terminate(record)
+                            child.wait(timeout=15)
+                            return
+                        if not stopping:
+                            child.stdin.write(b'system_powerdown\n')
+                            child.stdin.flush()
+                            stopping = True
+            time.sleep(.2)
+        except Cancelled:
+            # A repeated cancellation is not evidence of dpkg completion.
+            continue
 
 
 def initialize(config, home):
@@ -185,6 +265,7 @@ def supervise(config, home, installing):
     record = None
     token = uuid.uuid4().hex
     acquired = False
+    runtime_owner = None
     try:
         with defer_cancellation():
             lease.mkdir()
@@ -281,10 +362,13 @@ def supervise(config, home, installing):
                             machine = client.execute('query-status')
                         finally:
                             client.close()
-                        phase = 'paused' if not machine['running'] else 'booting' if record['phase'] == 'paused' else record['phase']
+                        # QMP pause is orthogonal to acceptance. Never replay
+                        # startup mutations under a borrower after resume.
+                        phase = ('ready' if accepted else 'booting') if machine['running'] else 'paused'
                         if phase != record['phase']:
-                            record = {**record, 'phase': phase}
-                            write_record(home / 'running.json', record)
+                            candidate = {**record, 'phase': phase}
+                            write_record(home / 'running.json', candidate)
+                            record = candidate
                     except (OSError, ValueError, RuntimeError):
                         pass  # A transient QMP failure does not establish a new VM state.
                     next_machine_probe = time.monotonic() + 3
@@ -292,34 +376,35 @@ def supervise(config, home, installing):
                     if macos_driver is not None:
                         macos_driver.tick()
                     if time.monotonic() >= next_probe and child_owns_listeners(child, {config['ssh_port']}):
-                        try:
-                            with open(home / 'acceptance.log', 'ab') as log:
-                                result = subprocess.run(acceptance(config, home), stdout=log, stderr=log, timeout=15)
-                            if result.returncode == 0 and child.poll() is None and alive(record):
-                                # Do not retry or publish readiness after a failed package operation.
-                                try:
-                                    prepare_runtime(config, home, packages)
-                                except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
-                                    runtime_failure = error
-                                    stopping = True
-                                    record = {**record, 'phase': 'stopping'}
-                                    write_record(home / 'running.json', record)
-                                    print('Runtime check failed. Requesting ACPI shutdown.', file=sys.stderr, flush=True)
-                                    if child.poll() is None:
-                                        child.stdin.write(b'system_powerdown\n')
-                                        child.stdin.flush()
-                                    continue
-                                if child.poll() is not None or not alive(record) or request_path.exists():
-                                    continue
-                                record = {**record, 'phase': 'ready'}
-                                accepted = True
-                                if boot_install:
-                                    write_record(home / 'installed.json', {'os': config['os']})
-                                write_record(home / 'running.json', record)
-                                print('Guest ready. Configured acceptance passed. Session remains supervised.', flush=True)
-                        except subprocess.TimeoutExpired:
-                            pass
+                        passed = acceptance_passed(config, home)
                         next_probe = time.monotonic() + 3
+                        if not passed or child.poll() is not None or not alive(record) or request_path.exists():
+                            continue
+                        if packages:
+                            with CliSignalScope() as cli:
+                                runtime_owner = TestEnvironmentOwner(cancellation=cli.cancellation)
+                                cli.execute(lambda: prepare_runtime(config, home, packages, runtime_owner))
+                                outcome = cli.result(runtime_owner)
+                            if outcome.error is not None:
+                                runtime_failure = outcome.error
+                                if runtime_owner.lease_retained or isinstance(runtime_failure, Cancelled):
+                                    break
+                                stopping = True
+                                record = {**record, 'phase': 'stopping'}
+                                write_record(home / 'running.json', record)
+                                print('Runtime check failed. Requesting ACPI shutdown.', file=sys.stderr, flush=True)
+                                if child.poll() is None:
+                                    child.stdin.write(b'system_powerdown\n')
+                                    child.stdin.flush()
+                                continue
+                            if outcome.status or child.poll() is not None or not alive(record) or request_path.exists():
+                                continue
+                        record = {**record, 'phase': 'ready'}
+                        accepted = True
+                        if boot_install:
+                            write_record(home / 'installed.json', {'os': config['os']})
+                        write_record(home / 'running.json', record)
+                        print('Guest ready. Configured acceptance passed. Session remains supervised.', flush=True)
                 time.sleep(.2)
             if runtime_failure is not None:
                 raise runtime_failure
@@ -330,11 +415,11 @@ def supervise(config, home, installing):
     finally:
         # Forced cancellation stops only this session's native QEMU. Failed cleanup
         # retains the lock and process record rather than permitting a second writer.
-        with defer_cancellation():
+        with finish_supervision():
             if child is not None:
                 if child.poll() is None:
                     if record is not None:
-                        terminate(record)
+                        drain_guest(home, record, child, runtime_owner)
                     else:
                         child.kill()
                 child.wait(timeout=15)
@@ -349,6 +434,7 @@ def supervise(config, home, installing):
                             raise RuntimeError('Running guest changed during cleanup; inspect retained state')
                     (home / 'running.json').unlink(missing_ok=True)
                     (home / ('stop-' + token + '.json')).unlink(missing_ok=True)
+                (lease / 'draining').unlink(missing_ok=True)
                 owner_path.unlink(missing_ok=True)
                 lease.rmdir()
 
@@ -386,18 +472,26 @@ def main(argv=None):
             print(json.dumps({'name': config['name'], 'phase': phase,
                               'pid': record['pid'] if record else None,
                               'dedicated': (home / 'dedicated.json').exists(),
+                              'draining': (home / 'session.lock/draining').exists(),
                               'test_lease': (home / 'test-environment.lock').exists()}))
         else:
-            from test_environment_owner import TestEnvironmentOwner
             check_scope(home)
-            if record is None or phase not in {'booting', 'ready', 'paused', 'stopping'}:
+            if record is None or phase not in {'booting', 'ready', 'paused', 'stopping', 'runtime-uncertain'}:
                 raise RuntimeError('No verified supervised guest; inspect retained state before recovery')
             # Serialize the stop request with tests. A new test also checks for a pending stop.
             with TestEnvironmentOwner(home):
                 current_phase, current = state(config)
                 if current != record or current_phase != phase:
                     raise RuntimeError('Guest ownership or state changed; refusing stop')
-                write_record(home / ('stop-' + record['token'] + '.json'), {'force': args.force})
+                request = home / ('stop-' + record['token'] + '.json')
+                # The supervisor removes running.json before consuming its
+                # final request. Complete the other half of that handoff if
+                # the child exited between the ownership check and publication.
+                with defer_cancellation():
+                    write_record(request, {'force': args.force})
+                    published = read_record(home)
+                    if published is None or published['token'] != record['token']:
+                        request.unlink(missing_ok=True)
             print('Stop requested; the supervising session will report completion.')
         return
     check_idle(home)

@@ -182,9 +182,9 @@ class EnvironmentOwnerTests(unittest.TestCase):
         opener = Mock(); opener.open.return_value = io.BytesIO(b'{"value":{"ready":true}}')
         tree = Mock(); tree.start.return_value.wait.return_value = 0
         patches = {'guest_config': Mock(return_value=guest),
-                   'ready_record': Mock(return_value={'pid': 123}), 'LinuxTransport': Mock(return_value=transport),
+                   'LinuxTransport': Mock(return_value=transport),
                    'AppiumProxy': Mock(return_value=proxy), 'CommandTree': Mock(return_value=tree)}
-        with patch.multiple(environment, **patches), \
+        with patch.multiple(environment, **patches), patch('guest_reuse.ready_record', return_value={'pid': 123}), \
                 patch.object(environment.urllib.request, 'build_opener', return_value=opener), \
                 redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(OSError, 'transport cleanup'):
@@ -505,9 +505,9 @@ class EnvironmentOwnerTests(unittest.TestCase):
         opener = Mock()
         opener.open.return_value = io.BytesIO(b'{"value":{"ready":true}}')
         patches = {'guest_config': Mock(return_value=guest),
-                   'ready_record': Mock(return_value={'pid': 123}), 'LinuxTransport': Mock(return_value=transport),
+                   'LinuxTransport': Mock(return_value=transport),
                    'AppiumProxy': Mock(return_value=proxy), 'CommandTree': Mock(return_value=tree)}
-        with patch.multiple(environment, **patches), \
+        with patch.multiple(environment, **patches), patch('guest_reuse.ready_record', return_value={'pid': 123}), \
                 patch.object(environment.urllib.request, 'build_opener', return_value=opener), \
                 redirect_stdout(io.StringIO()):
             with self.assertRaises(Cancelled) as raised:

@@ -122,6 +122,8 @@ def prepare_seed(config, directory):
                                                    ['systemctl', 'start', 'lightdm']])
         if 'desktop' in config:
             from guest_desktop import LINUX_PACKAGES
+            from guest_packages import check_additions
+            check_additions(config['desktop']['packages'])
             cloud['packages'] += LINUX_PACKAGES + config['desktop']['packages']
             cloud['write_files'].append({'path': '/etc/lightdm/lightdm.conf.d/60-test-autologin.conf',
                 'permissions': '0644', 'content': '[Seat:*]\nautologin-user=' + config['ssh_user'] + '\nautologin-user-timeout=0\nautologin-session=xfce\nuser-session=xfce\n'})

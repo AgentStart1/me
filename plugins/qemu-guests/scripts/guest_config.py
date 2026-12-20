@@ -129,9 +129,8 @@ def verify_inputs(config):
         if 'runtime_requirements' in config:
             from initialization_snapshot import record_for
             requirements = record_for(config)
-            from guest_packages import BUILD_TOOL
-            if any(BUILD_TOOL.search(name) for name in requirements['desktop']['packages']):
-                raise ValueError('Desktop initialization cannot install build tools')
+            from guest_packages import check_additions
+            check_additions(requirements['desktop']['packages'])
             verify_runtime(config['appium']['runtime_archive'], requirements, config['os'])
         else:
             verify_runtime_target(config['appium']['runtime_archive'], config['os'])

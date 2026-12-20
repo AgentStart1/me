@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -29,7 +30,7 @@ class NativeTests(unittest.TestCase):
         self.files = {'stdout.log': b'out', 'stderr.log': b'err', 'junit.xml': b'<testsuite/>'}
         self.status = 0
         self.commands = []
-        self.root = '/tmp/qemu-test.0123456789'
+        self.root = None
         self.transport = Mock(target='tester@127.0.0.1')
         self.transport.ssh.return_value = ['ssh']
         self.transport.scp.return_value = ['scp']
@@ -37,7 +38,10 @@ class NativeTests(unittest.TestCase):
         self.options = ['profile', '--output-dir', str(self.output), '--report', 'junit.xml',
                         '--executable', str(self.artifact), '--timeout', '32', '--', './program', 'a; exit 0']
         self.ready = Mock(return_value={'token': 'verified'})
-        self.overrides = patch.multiple(native, ready_record=self.ready,
+        admission = patch.object(native.guest_reuse, 'ready_record', self.ready)
+        admission.start()
+        self.addCleanup(admission.stop)
+        self.overrides = patch.multiple(native,
             load=Mock(return_value={'state_dir': str(self.home), 'os': 'ubuntu'}),
             GuestTransport=Mock(return_value=self.transport))
         self.overrides.start()
@@ -52,7 +56,10 @@ class NativeTests(unittest.TestCase):
             return b''
         line = command[-1]
         self.commands.append(line)
-        if line.startswith('mktemp '):
+        if line.startswith('mkdir -m 700 -- '):
+            self.root = line.split()[4]
+            self.assertRegex(self.root, r'^/tmp/qemu-test\.[0-9a-f]{32}$')
+            self.assertEqual(json.loads((self.output / 'recovery.json').read_text())['directory'], self.root)
             return self.root.encode()
         if line.startswith('sha256sum '):
             return hashlib.sha256(b'prebuilt').hexdigest().encode()
@@ -94,11 +101,37 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(self.commands[-1], 'rm -rf -- ' + self.root)
         self.assertFalse(self.lock.exists())
 
-    def test_invalid_dir_never_justifies_remote_cleanup(self):
-        self.root = '/tmp'
-        with self.assertRaisesRegex(RuntimeError, 'directory'):
-            native.main(self.options)
+    def check_unconfirmed_directory(self, response):
+        def ambiguous(command, **kwargs):
+            result = self.respond(command, **kwargs)
+            if command[-1].startswith('mkdir -m 700 -- '):
+                if isinstance(response, Exception):
+                    raise response
+                return response
+            return result
+        self.transport.run.side_effect = ambiguous
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(native.main(self.options), 1)
+        self.assertIn('lease retained', errors.getvalue())
+        self.assertEqual(json.loads((self.lock / 'owner.json').read_text())['phase'], 'cleanup-uncertain')
+        self.assertEqual(json.loads((self.output / 'recovery.json').read_text())['directory'], self.root)
         self.assertFalse(any('rm -rf' in cmd for cmd in self.commands))
+        self.transport.upload.assert_not_called()
+
+    def test_invalid_dir_never_justifies_remote_cleanup(self):
+        self.check_unconfirmed_directory(b'/tmp')
+
+    def test_lost_mkdir_reply_retains_the_exact_recovery_target(self):
+        self.check_unconfirmed_directory(subprocess.TimeoutExpired('mkdir', 30))
+
+    def test_failed_session_recheck_before_mkdir_has_no_remote_write_to_recover(self):
+        session = self.ready.return_value
+        self.ready.side_effect = [session, session, RuntimeError('paused')]
+        with self.assertRaisesRegex(RuntimeError, 'paused'):
+            native.main(self.options)
+        self.assertFalse(any(cmd.startswith('mkdir') for cmd in self.commands))
+        self.assertFalse(self.lock.exists())
+        self.assertFalse((self.output / 'recovery.json').exists())
 
     def test_cleanup_uncertainty_retains_lease_and_original_reports(self):
         def retained(command, **kwargs):
@@ -128,7 +161,8 @@ class NativeTests(unittest.TestCase):
         self.assertFalse(any('rm -rf' in cmd for cmd in self.commands))
 
     def test_reserved_duplicate_or_nonlocal_names_are_refused(self):
-        for report in ['PROGRAM', '../junit.xml', 'stdout.log', 'exit-code.txt', 'windows\\path']:
+        for report in ['PROGRAM', '../junit.xml', 'stdout.log', 'exit-code.txt', 'windows\\path',
+                       'stdout.log.', 'recovery.json.', 'NUL', 'cOm2.xml', 'lpt9.tar.gz', 'aux', 'PRN', 'con']:
             with self.subTest(report=report), self.assertRaises(ValueError):
                 native.validate_files([self.artifact], [report])
 

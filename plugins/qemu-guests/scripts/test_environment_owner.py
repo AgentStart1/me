@@ -1,5 +1,5 @@
 """One execution owner for host resources and an optional guest test lease."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from enum import Enum, auto
 import json
 import os
@@ -93,6 +93,24 @@ class TestEnvironmentOwner:
                 self._observe(error, cleanup=True)
                 raise
             self.state = OwnerState.ACTIVE
+
+    @contextmanager
+    def guest_mutation(self):
+        """Keep the lease until a remote write is verified or cleanup owns it.
+
+        An interrupted SSH client cannot attest to the result on the guest.
+        Do read-only checks before entering this boundary.
+        """
+        self._require_active()
+        if self.path is None:
+            raise RuntimeError('Guest mutation requires a guest lease')
+        self.checkpoint()
+        try:
+            yield
+        except BaseException as error:
+            self._observe(error)
+            self.retain()
+            raise
 
     def retain(self):
         self.cancellation.require_main_thread()

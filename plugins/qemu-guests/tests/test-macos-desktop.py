@@ -491,7 +491,7 @@ class ReceiptTests(unittest.TestCase):
                         self.assertIsNot(owner.state, OwnerState.RELEASED)
                         published.append(value['phase'])
                     original_write(path, value)
-                with patch.object(module, 'verified_record', return_value=record), \
+                with patch.object(module.guest_reuse, 'ready_record', return_value=record), \
                         patch.object(module, 'GuestTransport', return_value=transport), \
                         patch.object(module, 'shell', side_effect=[b'24H32', b'x86_64']), \
                         patch.object(module, 'verify_desktop', side_effect=failure if phase == 'failed' else None,
@@ -529,6 +529,7 @@ class PreparationTests(unittest.TestCase):
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
         self.transport = Mock(target='test@127.0.0.1')
+        self.transport.scp.return_value = ['scp']
         self.file = Mock(source=Path('prepared.tar.gz'), sha256='a' * 64)
         self.file.name = 'prepared.tar.gz'
         self.plan = Mock(files=(self.file,), setup_script=b'true\n', password='synthetic-secret')

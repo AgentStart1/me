@@ -23,6 +23,12 @@ def quote(path):
     return "'" + str(path).replace("'", "''") + "'"
 
 
+def known_hosts_option(path):
+    # ssh parses -o values as configuration, even with an argument vector.
+    value = str(path).replace('\\', '\\\\').replace('"', '\\"')
+    return f'UserKnownHostsFile="{value}"'
+
+
 class GuestTransport:
     def __init__(self, config, temporary):
         self.target = config['ssh_user'] + '@127.0.0.1'
@@ -33,7 +39,7 @@ class GuestTransport:
         self.serial = 0
         self.cancellation = current_cancellation()
         known_hosts = Path(config['state_dir']) / 'known_hosts' if config.get('state_dir') else None
-        self.host_keys = ['-o', 'UserKnownHostsFile=' + str(known_hosts), '-o', 'StrictHostKeyChecking=yes'] if known_hosts and known_hosts.exists() else []
+        self.host_keys = ['-o', known_hosts_option(known_hosts), '-o', 'StrictHostKeyChecking=yes'] if known_hosts and known_hosts.exists() else []
 
     def ssh(self):
         return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
