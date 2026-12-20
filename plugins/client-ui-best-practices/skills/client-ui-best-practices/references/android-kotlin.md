@@ -1,6 +1,6 @@
 # Android 与 Kotlin Host
 
-使用注入了应用自定义串行调度器的 `CoroutineScope` 协调 Host。不要将此调度器与 `Dispatchers.Main` 混淆，后者仍专用于 Android UI 工作。
+通过 `CoroutineScope` 协调 Host。注入的 `dispatcher.coordination` 可使用 `Dispatchers.Main` 处理轻量状态更新，也可使用独立串行调度器。测试时换用可控的测试调度器。阻塞 I/O 和密集计算交给适合的工作调度器。
 
 ```kotlin
 class ProfileHost(

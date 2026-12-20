@@ -65,10 +65,6 @@ Windows 使用 Ctrl+C 或原生 Ctrl+Break 平滑取消。Git Bash `kill -TERM` 
 
 `run` 在释放租约前停止剩余后代，即使命令根进程已退出。Windows 使用 Job Object；Unix 命令必须将设备 worker 留在自有进程组，不得 daemonize 或创建脱离会话。无法确认进程树清理时，保留租约和归属令牌供恢复。Windows shebang 入口通过 Git Bash 使用声明的解释器和原参数，该解释器必须在 Git Bash 环境可用。
 
-## 改进反馈
-
-插件问题向 [storytellerF/me issues](https://github.com/storytellerF/me/issues) 反馈。报告前，skill 要求检索已打开和已关闭的 issue，使用脱敏或合成示例，并遵循用户已有的发布授权。优先复用已有报告；无法访问时，保留尚未提交的草稿。
-
 ## 开发
 
-离线回归套件及源码检出前提见[仓库开发文档](../../DEVELOPMENT.md#shell-边界回归测试)。
+离线回归套件及源码检出前提见源仓库的 [Shell 边界回归测试](https://github.com/storytellerF/me/blob/main/docs/testing.md#shell-边界回归测试)。

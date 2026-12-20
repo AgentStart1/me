@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "general-coding-practices",
-  "version": "0.6.7-20261219115732",
+  "version": "0.6.8-20261221002057",
   "description": "涵盖开发协作、对象封装与生命周期、控制流、状态建模、并发、验证和文档维护的规则。",
   "author": {
     "name": "Local Coding Practices"
@@ -31,7 +31,7 @@
       "interface": {
         "displayName": "通用编码实践",
         "shortDescription": "遵循项目协作和编码规则。",
-        "longDescription": "指导 Codex 保护隐私、避免重复代码、使名称随职责变化保持准确、按功能或职责拆分大型代码文件、添加必要的结构化且不泄露隐私的诊断日志、主动维护 README、项目规则及同目录 agent 提示词、运行格式化和静态检查、使用合适依赖，并在添加回退或变通处理前先找根因。跨平台代码设计规则涵盖函数与类的选择、对象生命周期、顺序式异步控制流、回调和监听器适配、任务归属与取消、不可变状态变体、显式转换及过时结果拒绝。提供 Kotlin/Android、Swift、TypeScript/JavaScript、Python、Rust 和 C#/.NET 专门参考。文档语言优先遵循明确要求，否则已有文档沿用原语言，新文档使用当前对话语言。",
+        "longDescription": "指导 Codex 保护隐私、避免重复代码、使名称随职责变化保持准确、按职责评估大型文件的拆分需求、维护公开接口兼容性、添加必要的结构化且不泄露隐私的诊断日志、主动维护 README、项目规则及同目录 agent 提示词、按行为选择测试层级、运行格式化和静态检查、使用合适依赖，并在添加回退或变通处理前先找根因。跨平台代码设计规则涵盖函数与类的选择、对象生命周期、顺序式异步控制流、回调和监听器适配、任务归属与取消、不可变状态变体、显式转换及过时结果拒绝。提供 Kotlin/Android、Swift、TypeScript/JavaScript、Python、Rust 和 C#/.NET 专门参考。文档语言优先遵循明确要求，否则已有文档沿用原语言，新文档使用当前对话语言。",
         "developerName": "Local Coding Practices",
         "category": "Developer Tools",
         "capabilities": [

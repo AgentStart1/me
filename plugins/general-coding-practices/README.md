@@ -14,7 +14,7 @@
 - 先找根因再调试，优先修正资源归属、生命周期和边界结构，避免不断叠加补丁；同时保留必要的恢复机制和不泄露隐私的诊断信息。
 - 注释解释意图和约束，记录有用的 API 约定，让变通处理和 TODO 有明确的后续行动。
 - 聚焦的测试、格式化、lint、静态分析和构建验证。
-- 覆盖单元、集成、UI 和 E2E 的测试设计与审查：测试名称与断言结果一致，将独立约定拆开，同时保留断言、输入矩阵和确有依赖的流程。普通改动聚焦新增及受影响的测试。
+- [按行为选择测试层级](skills/project-collaboration-rules/references/testing-and-verification.md#按行为选择测试层级)，区分内部状态、进程内 UI 和真实系统交互。审查测试名称、断言和用例职责，迁移时保留输入矩阵、失败路径和平台覆盖。
 - 按读者维护用户、开发和 AI 工作入口。优先更新已有专题，按需从入口链接详细说明。整理重复或累积的指引时，使用 [文档结构参考](skills/project-docs-and-rules/references/documentation-structure.md)。
 - 文档语言遵循用户明确要求；没有明确要求时，已有文档沿用主要语言，新文档默认使用当前对话语言。保留多语言分工，采用自然、准确的技术表达。
 - 跨平台代码设计：顺序式异步控制流和回调或监听器适配，以及异步任务管理、取消、不可变变体、显式转换和过时结果拒绝。
@@ -26,7 +26,7 @@ skill 委派给随包提供的 Claude agent 时，父 agent 必须等待所需�
 
 [代码设计规则](skills/code-design-rules/SKILL.md) 说明何时用顶层函数、何时用类封装字段，以及如何由对象管理资源并决定何时接受请求。设计异步接口时，先确定[谁负责终止任务](skills/code-design-rules/SKILL.md#任务管理与并发)。
 
-各平台参考用资源读取示例说明如何[分开发起关闭与等待完成](skills/code-design-rules/SKILL.md#发起关闭与等待完成)。同步回调可以直接发起关闭，对象负责完成清理，调用方按需等待。按项目查阅对应的示例、状态类型、文档规范和验证实践。
+优先通过平台原生机制管理资源。需要从同步回调触发异步收尾时，各平台的资源读取示例展示了如何[分开发起关闭与等待完成](skills/code-design-rules/SKILL.md#发起关闭与等待完成)。按项目查阅对应的示例、状态类型、文档规范和验证实践。
 
 [Kotlin / Android](skills/code-design-rules/references/kotlin.md#按任务归属设计协程接口) · [Swift](skills/code-design-rules/references/swift.md#按任务归属设计异步接口) · [TypeScript / JavaScript](skills/code-design-rules/references/typescript-javascript.md#按任务归属设计异步接口) · [Python / asyncio](skills/code-design-rules/references/python.md#按任务归属设计异步接口) · [Rust / Tokio](skills/code-design-rules/references/rust.md#按任务归属设计异步接口) · [C# / .NET](skills/code-design-rules/references/csharp.md#按任务归属设计异步接口)
 
@@ -35,7 +35,3 @@ skill 委派给随包提供的 Claude agent 时，父 agent 必须等待所需�
 ## 插件打包
 
 `plugin.json` 是可移植元数据的权威来源。客户端清单与完整 skill 资源会生成到 `me.claude` 和 `me.codex`，请从这两个仓库安装。源 skill 使用可移植的 frontmatter。Claude 路由按 skill 目录保存在 `extensions.com.anthropic.claude.skillFrontmatter` 中，仅注入生成的 Claude skill。Codex 的 skill 文件保持源文件原样复制。
-
-## 改进反馈
-
-插件问题向 [storytellerF/me issues](https://github.com/storytellerF/me/issues) 反馈。报告前，skill 要求检索已打开和已关闭的 issue，使用脱敏或合成示例，并遵循用户已有的发布授权。优先复用已有报告；无法访问时，保留尚未提交的草稿。

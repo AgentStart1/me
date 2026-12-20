@@ -68,10 +68,6 @@ netstat -ano | findstr "192.168.80.1:5555"
 
 `plugin.json` 是可移植元数据的权威来源。客户端清单与完整 skill 资源会生成到 `me.claude` 和 `me.codex`，请从这两个仓库安装。源 skill 使用可移植的 frontmatter。Claude 路由按 skill 目录保存在 `extensions.com.anthropic.claude.skillFrontmatter` 中，仅注入生成的 Claude skill。Codex 的 skill 文件保持源文件原样复制。
 
-## 改进反馈
-
-插件问题向 [storytellerF/me issues](https://github.com/storytellerF/me/issues) 反馈。报告前，skill 要求检索已打开和已关闭的 issue，使用脱敏或合成示例，并遵循用户已有的发布授权。优先复用已有报告；无法访问时，保留尚未提交的草稿。
-
 ## Python 配置控制器
 
 在 Windows 或 Unix 上，可通过 Python 3.10+ 直接运行 `python /absolute/plugin/scripts/start-avd.py /absolute/profile`。Shell 启动入口只选择解释器并转发参数（`ANDROID_PROFILE_PYTHON` 可覆盖自动查找）。SDK 安装仍由 Bash 编排，其兼容工具使用同一套 Python 配置解析器、工具解析器和参数映射器。原生启动控制器负责更新 AVD 配置。
@@ -88,4 +84,4 @@ Git Bash 路径转换输出按 UTF-8 读取，不受 Windows ANSI 代码页影�
 
 ## 开发
 
-离线回归套件及源码检出前提见[仓库开发文档](../../DEVELOPMENT.md#shell-边界回归测试)。
+离线回归套件及源码检出前提见源仓库的 [Shell 边界回归测试](https://github.com/storytellerF/me/blob/main/docs/testing.md#shell-边界回归测试)。
