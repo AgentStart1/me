@@ -557,10 +557,6 @@ Setup、启停命令使用更新后的插件或匹配源码检出。发行 workf
 
 gvproxy 退出后，停止 VM 再启动。上游 v0.9.0 每进程只接受一个 QEMU 连接，因此恢复会重启两个进程、重新注册全部转发，并等待 SSH 与 Docker 应用响应，不自动重连仍在运行的 QEMU。端口冲突使启动失败，并移除所属进程。不要重启其他会话使用的 VM。API 可暴露端口，必须保持回环监听。
 
-## 改进反馈
-
-插件问题向 [storytellerF/me issues](https://github.com/storytellerF/me/issues) 反馈。报告前，skill 要求检索已打开和已关闭的 issue，使用脱敏或合成示例，并遵循用户已有的发布授权。优先复用已有报告；无法访问时，保留尚未提交的草稿。
-
 ## Python 生命周期与状态控制器
 
 使用 Python 3.10+ 运行 `scripts/start-vm.py` 或 `scripts/stop-vm.py`，接受同一可选 profile 参数。`.sh` 选择解释器，通过 `QEMU_BASH_BINARY` 保留启动 Bash runtime；原生调用方可明确设置该变量。`QEMU_STATE_PYTHON` 可指定解释器。Python 启停流程管理就绪、取消和失败清理。进程信号仍通过共享身份实现核实原生可执行文件与创建时间。平台／guest adapter 规划加速和网络、运行 SSH 命令，不管理生命周期锁。Python 在取消和退出期间管理原生 helper controller 子进程。

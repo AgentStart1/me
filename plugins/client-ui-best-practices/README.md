@@ -13,7 +13,8 @@
 ## 内容
 
 - `plugin.json` 声明可移植插件及客户端扩展。
-- `skills/client-ui-best-practices/SKILL.md` 定义主线程边界、限制在注入的自定义串行调度器中的 `hostScope`、显式 Default/IO 切换、状态与副作用收集，以及无需 UI 的 Host 测试。
+- `skills/client-ui-best-practices/SKILL.md` 定义 Host 归属、串行状态协调、后台工作、按需读取和持续订阅，以及独立的一次性副作用通道。轻量协调可以复用框架的主线程或事件循环。
+- [验证指引](skills/client-ui-best-practices/SKILL.md#验证)区分 Host 单元测试、框架原生进程内 UI 测试和真实系统交互。
 - `agents/client-ui-architecture-reviewer.md` 审查状态归属、Host 边界、调度、生命周期和可测试性；父 agent 在编辑或回复之前等待其最终报告。
 
 ## 本地插件市场条目
@@ -23,7 +24,3 @@
 ## 插件打包
 
 `plugin.json` 是可移植元数据的权威来源。客户端清单与完整 skill 资源会生成到 `me.claude` 和 `me.codex`，请从这两个仓库安装。源 skill 使用可移植的 frontmatter。Claude 路由按 skill 目录保存在 `extensions.com.anthropic.claude.skillFrontmatter` 中，仅注入生成的 Claude skill。Codex 的 skill 文件保持源文件原样复制。
-
-## 改进反馈
-
-插件问题向 [storytellerF/me issues](https://github.com/storytellerF/me/issues) 反馈。报告前，skill 要求检索已打开和已关闭的 issue，使用脱敏或合成示例，并遵循用户已有的发布授权。优先复用已有报告；无法访问时，保留尚未提交的草稿。
