@@ -22,6 +22,13 @@ def render(name, values):
     return content
 
 
+def public_access_key(config):
+    public = Path(config['access_key'] + '.pub').read_text().split()
+    if len(public) < 2 or public[0] != 'ssh-ed25519' or not re.fullmatch('[A-Za-z0-9+/=]+', public[1]):
+        raise ValueError('access_key must have an Ed25519 public key')
+    return ' '.join(public[:2])
+
+
 def payload(config):
     windows = config['os'] == 'windows'
     # Templates are program text; values here are validated identifiers/integers
@@ -29,10 +36,7 @@ def payload(config):
     files = {'appium-runtime.zip': Path(config['appium']['runtime_archive']).read_bytes(),
              'appium-run.cjs': render('appium-run.cjs.tpl', {}).encode(),
              'relocate-runtime.cjs': render('relocate-runtime.cjs.tpl', {}).encode()}
-    public = Path(config['access_key'] + '.pub').read_text().split()
-    if len(public) < 2 or public[0] != 'ssh-ed25519' or not re.fullmatch('[A-Za-z0-9+/=]+', public[1]):
-        raise ValueError('access_key must have an Ed25519 public key')
-    public_key = ' '.join(public[:2])
+    public_key = public_access_key(config)
     values = {'USER': config['ssh_user'], 'PUBLIC_KEY': public_key}
     requirements = record_for(config)
     desktop = requirements['desktop'] if requirements is not None else config.get('desktop')
@@ -92,8 +96,9 @@ def prepare_seed(config, directory):
         config = {**config, 'desktop': requirements['desktop'], 'runtime_requirements': requirements}
     directory = Path(directory)
     directory.mkdir(mode=0o700)
-    files = payload(config) if config['os'] != 'macos' else {}
-    if config['os'] != 'macos':
+    native = config['os'] == 'ubuntu' and 'appium' not in config
+    if config['os'] != 'macos' and not native:
+        files = payload(config)
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
             for name, content in files.items():
@@ -102,16 +107,19 @@ def prepare_seed(config, directory):
     if config['os'] == 'ubuntu':
         # Binary runtimes live in payload.zip on the seed disk. Feeding hundreds
         # of MB through YAML/base64 can stall cloud-init before SSH even starts.
-        entries = [{'path': '/opt/qemu-guests/seed-bootstrap.sh', 'encoding': 'b64',
-                    'content': base64.b64encode(render('seed-bootstrap.sh.tpl', {}).encode()).decode(),
-                    'permissions': '0600'}]
         user = {'name': config['ssh_user'], 'shell': '/bin/bash', 'sudo': 'ALL=(ALL) NOPASSWD:ALL',
-                'ssh_authorized_keys': [Path(config['access_key'] + '.pub').read_text().strip()]}
-        cloud = {'users': [user], 'ssh_pwauth': False, 'packages': ['openssh-client', 'openssh-server', 'python3'],
-                 'write_files': entries, 'runcmd': [['bash', '/opt/qemu-guests/seed-bootstrap.sh']]}
+                'ssh_authorized_keys': [public_access_key(config)]}
+        cloud = {'users': [user], 'ssh_pwauth': False, 'packages': ['openssh-client', 'openssh-server', 'python3']}
+        # The cloud-init schema rejects empty write_files and runcmd arrays.
+        if not native:
+            bootstrap = render('seed-bootstrap.sh.tpl', {}).encode()
+            cloud['write_files'] = [{'path': '/opt/qemu-guests/seed-bootstrap.sh', 'encoding': 'b64',
+                                    'content': base64.b64encode(bootstrap).decode(), 'permissions': '0600'}]
+            cloud['runcmd'] = [['bash', '/opt/qemu-guests/seed-bootstrap.sh']]
         if config.get('graphical'):
             cloud['packages'] += ['xfce4', 'lightdm', 'lightdm-gtk-greeter', 'xserver-xorg']
-            cloud['runcmd'].extend([['systemctl', 'set-default', 'graphical.target'], ['systemctl', 'start', 'lightdm']])
+            cloud.setdefault('runcmd', []).extend([['systemctl', 'set-default', 'graphical.target'],
+                                                   ['systemctl', 'start', 'lightdm']])
         if 'desktop' in config:
             from guest_desktop import LINUX_PACKAGES
             cloud['packages'] += LINUX_PACKAGES + config['desktop']['packages']

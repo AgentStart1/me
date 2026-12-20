@@ -10,27 +10,27 @@ skill 入口负责通用的环境选择、使用项目的独立性、构建位�
 
 ## Ubuntu 原生桌面冒烟夹具
 
-这是独立的真实桌面检查，不走 Appium、Java 或 Docker。宿主使用和目标相同的小版本 CPython（Ubuntu 24.04 amd64 使用 3.12），从插件目录构建只含应用和 pytest 驱动字节码的归档。使用新的输出文件，记录 SHA-256。宿主的 `--collect-only` 仅验证收集。
+在插件目录运行以下离线回归。它们使用临时状态和模拟传输，不启动虚拟机。
 
 ```bash
-python tests/fixtures/ubuntu-desktop/build.py ../../build/ubuntu-smoke.pyz
-python -I -B ../../build/ubuntu-smoke.pyz --collect-only
+python tests/test-guest-reuse.py
+python tests/test-native-test.py
 ```
 
-确认受管客户机可用并持有测试租约后，将归档传到本轮私有空目录并复核摘要。核对发行版运行包 `python3-gi python3-pytest gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core libfaketime xvfb xauth xdotool dbus-daemon`，要求 pytest 7+。不要在客户机执行构建器。以普通用户在该目录内运行，使用独立的 X11 和会话总线。
+真实验证单独执行。确认已有受管 Ubuntu 符合[复用规则](skills/qemu-guests/references/work-guests.md#优先复用)，避开专用或占用的客户机。在私有目录准备输出，宿主使用与目标相同小版本的 CPython 和 pytest 7+。Ubuntu 24.04 amd64 使用 Python 3.12。宿主构建仅含字节码的归档，使用新文件名，记录 SHA-256。宿主收集成功不代表界面测试通过。
 
 ```bash
-umask 077
-mkdir -m 700 runtime || exit 1
-env -u AT_SPI_BUS_ADDRESS -u NO_AT_BRIDGE XDG_RUNTIME_DIR="$PWD/runtime" GDK_BACKEND=x11 \
-  xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
-  /usr/bin/python3 -I -B ubuntu-smoke.pyz -s >smoke.log 2>&1
-result=$?
-printf '%s\n' "$result" >exit-code
-exit "$result"
+python tests/fixtures/ubuntu-desktop/build.py /private/ubuntu-smoke.pyz
+(cd /private && python -I -B ubuntu-smoke.pyz --collect-only)
 ```
 
-仅 GTK 子进程使用模拟时钟。检查同一进程内 AT-SPI 可见的复选框从 2030 年未选中，经 X11 指针点击变成选中，到 2031 年仍选中。外层设置超时，确认退出码为 0、`smoke.xml` 一项通过且无跳过，并核对 `smoke.log` 三次观察。失败也先回收现有报告、日志和退出码，私下保留首败。确认本轮进程退出后清理本轮目录和租约，重启后在新目录复验，保留已装运行包。
+按 [README 里的原生测试步骤](README.md#ubuntu-原生测试)执行。入口负责租约、校验传输、隔离工作目录、限时运行及回收日志和报告。不要在客户机执行构建器。仅 GTK 子进程使用模拟时钟。检查以下结果。
+
+- 退出码 0，取回的 `smoke.xml` 一项通过且无跳过。`stdout.log` 记录同一进程内 AT-SPI 可见的复选框从 2030 年未选中，经 X11 指针点击变成选中，到 2031 年仍选中。
+- 正常关闭本轮启动的客户机，在原盘冷启动后换新输出目录复测。核对启动标识变化、包版本、APT 历史与原初始化回执。原本已满足的依赖不能重复安装。不要为制造缺包而卸载现有包。
+- 另用一个新输出目录验证失败路径。让前台命令写入指定报告后退出 17，确认命令状态、报告和日志保留，临时服务、目录及租约均已回收。清理无法确认时保留现场。
+
+在 Windows x64 宿主和已初始化的 Ubuntu 24.04 amd64 客户机上验证过上述正常及失败路径。首次通过 APT 仅补齐 pytest 及其两个缺失的运行依赖，冷启动增加包声明后通过同一夹具，原始初始化记录和 APT 历史未变。该次使用已有 VirGL 客户机，原生测试使用独立 Xvfb 与 D-Bus，无需通过 Appium 控制应用。普通无 Appium 的图形和无头配置都通过了 Ubuntu 的 `cloud-init schema --config-file <user-data>` 检查。尚未从零安装这两种系统，也未验证其他桌面或 GPU 的真实交互结果。
 
 ## Windows 工具回退路径
 

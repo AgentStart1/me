@@ -154,7 +154,8 @@ class VirglTests(unittest.TestCase):
     def test_gpu_profile_cannot_adopt_an_existing_software_installation(self):
         base = {'os': 'ubuntu', 'media_sha256': '0' * 64}
         self.assertNotEqual(vm.installation_record(base), vm.installation_record({**base, **self.config}))
-        self.assertEqual(vm.installation_record(base), base)
+        self.assertEqual(vm.installation_record(base)['arch'], 'x86_64')
+        self.assertNotIn('graphics_backend', vm.installation_record(base))
 
     def test_gpu_screen_does_not_connect_to_qmp_without_a_surface(self):
         item = {'id': 'a' * 24, 'graphical': True, 'qmp_capture': False}

@@ -272,7 +272,7 @@ class GuestTests(unittest.TestCase):
             home.mkdir()
             subprocess.run([image, 'create', '-f', 'qcow2', str(home / 'disk.qcow2'), '64M'], check=True, stdout=subprocess.DEVNULL)
             (home / 'installation.json').write_text(json.dumps({'os': config['os'], 'media_sha256': config['media_sha256']}))
-            (home / 'installed.json').write_text('{}')
+            (home / 'installed.json').write_text(json.dumps({'os': config['os']}))
             profile = self.root / f'work{index}.json'
             config['ssh_port'] = 32230 + index
             profile.write_text(json.dumps(config))

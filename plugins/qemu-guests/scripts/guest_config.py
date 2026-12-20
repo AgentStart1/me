@@ -20,10 +20,10 @@ def load(path):
                'disk_size', 'base_image', 'installer_iso', 'media_sha256', 'ssh_port',
                'ssh_user', 'access_key', 'appium', 'qemu_args',
                'install_args', 'hardware_args', 'timeout', 'windows_image', 'seed_dir', 'acceptance',
-               'graphical', 'qmp_port', 'macos', 'install_reboots', 'qemu_runtime'}
+               'graphical', 'qmp_port', 'macos', 'install_reboots', 'qemu_runtime', 'arch'}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError('Unknown guest profile keys')
-    for key in ('name', 'os', 'state_dir', 'ssh_port', 'access_key', 'appium'):
+    for key in ('name', 'os', 'state_dir', 'ssh_port', 'access_key'):
         if key not in data:
             raise ValueError(f'Missing guest profile key: {key}')
     if not isinstance(data['name'], str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]*', data['name']):
@@ -42,12 +42,19 @@ def load(path):
         if key in data:
             value = Path(data[key]).expanduser()
             data[key] = str((path.parent / value).resolve() if not value.is_absolute() else value.resolve())
-    appium = data['appium']
-    if not isinstance(appium, dict) or set(appium) != {'host_port', 'runtime_archive', 'sha256'}:
-        raise ValueError('appium requires host_port, runtime_archive and sha256')
-    integer(appium['host_port'], 'appium.host_port', 1024, 65535)
-    archive = Path(appium['runtime_archive']).expanduser()
-    appium['runtime_archive'] = str((path.parent / archive).resolve() if not archive.is_absolute() else archive.resolve())
+    if data.get('arch', 'x86_64') != 'x86_64':
+        raise ValueError('Work guests currently support only arch=x86_64')
+    if 'appium' not in data and (data['os'] != 'ubuntu' or data['qemu_runtime'] == 'virgl-whpx'):
+        raise ValueError('This guest requires an Appium runtime')
+    appium_port = None
+    if 'appium' in data:
+        appium = data['appium']
+        if not isinstance(appium, dict) or set(appium) != {'host_port', 'runtime_archive', 'sha256'}:
+            raise ValueError('appium requires host_port, runtime_archive and sha256')
+        integer(appium['host_port'], 'appium.host_port', 1024, 65535)
+        archive = Path(appium['runtime_archive']).expanduser()
+        appium['runtime_archive'] = str((path.parent / archive).resolve() if not archive.is_absolute() else archive.resolve())
+        appium_port = appium['host_port']
     integer(data['ssh_port'], 'ssh_port', 1, 65535)
     data['graphical'] = data.get('graphical', data['os'] in {'windows', 'macos'})
     if type(data['graphical']) is not bool:
@@ -56,9 +63,9 @@ def load(path):
         raise ValueError('virgl-whpx requires a graphical Ubuntu guest')
     if data['graphical'] or data['os'] == 'macos':
         integer(data.get('qmp_port'), 'qmp_port (required for graphical guests)', 1024, 65535)
-        if data['qmp_port'] in (data['ssh_port'], appium['host_port']):
+        if data['qmp_port'] in (data['ssh_port'], appium_port):
             raise ValueError('QMP/SSH ports collide')
-    if data['ssh_port'] == appium['host_port']:
+    if data['ssh_port'] == appium_port:
         raise ValueError('SSH/Appium ports collide')
     for name, default, low, high in [('memory', 4096, 512, 1048576), ('cpus', 4, 1, 1024), ('timeout', 3600, 1, 86400)]:
         data[name] = integer(data.get(name, default), name, low, high)
@@ -116,13 +123,20 @@ def verify_inputs(config):
             raise ValueError(f'Missing {key}')
     if not Path(config['access_key'] + '.pub').is_file():
         raise ValueError('Missing access public key')
-    check_digest(config['appium']['runtime_archive'], config['appium']['sha256'], 'Appium runtime')
-    from test_requirements import verify_runtime, verify_runtime_target
-    if 'runtime_requirements' in config:
-        from initialization_snapshot import record_for
-        verify_runtime(config['appium']['runtime_archive'], record_for(config), config['os'])
-    else:
-        verify_runtime_target(config['appium']['runtime_archive'], config['os'])
+    if 'appium' in config:
+        check_digest(config['appium']['runtime_archive'], config['appium']['sha256'], 'Appium runtime')
+        from test_requirements import verify_runtime, verify_runtime_target
+        if 'runtime_requirements' in config:
+            from initialization_snapshot import record_for
+            requirements = record_for(config)
+            from guest_packages import BUILD_TOOL
+            if any(BUILD_TOOL.search(name) for name in requirements['desktop']['packages']):
+                raise ValueError('Desktop initialization cannot install build tools')
+            verify_runtime(config['appium']['runtime_archive'], requirements, config['os'])
+        else:
+            verify_runtime_target(config['appium']['runtime_archive'], config['os'])
+    elif 'runtime_requirements' in config:
+        raise ValueError('Appium desktop requirements require a prepared Appium runtime')
     media = config.get('base_image') or config.get('installer_iso')
     expected = config.get('media_sha256', '')
     if not media or not re.fullmatch('[a-fA-F0-9]{64}', expected):

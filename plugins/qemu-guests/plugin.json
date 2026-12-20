@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "qemu-guests",
-  "version": "0.11.2-20261212200617",
+  "version": "0.12.0-20261220204304",
   "description": "通过可复用 QEMU 客户机和独立后端，协调桌面、跨宿主环境及 Docker 测试。",
   "author": {
     "name": "QEMU Guests Maintainers",
@@ -32,7 +32,7 @@
       "interface": {
         "displayName": "QEMU 客户机",
         "shortDescription": "协调桌面、跨环境及 Docker 测试。",
-        "longDescription": "协调桌面测试、目标环境不同于宿主机的测试及依赖 Docker 的集成测试。复用合适环境，在内部选择安装和连接流程。在 Windows 和 Linux 容器中管理并发 QEMU 工作客户机及一个持久 Alpine Docker 后端。支持 Ubuntu cloud-init、Windows 应答文件，以及使用已准备 Apple 介质和 bootstrap 包的 Intel macOS Recovery 自动化。工作客户机安装 Appium，供宿主机连接及手动测试，不安装客户机 Docker 代理或后端凭据。状态面板列出工作虚拟机，并为支持的图形后端显示实时只读屏幕。Windows 11 宿主机使用插件管理、仅含 WHPX 的 QEMU 构建，支持四 vCPU Windows 客户机及热重启。统一 run-test-env.sh 入口根据项目环境配置选择 Docker、Testcontainers 及透明 Appium 产物、文件和服务传输，编译保留在宿主机。可选 Ubuntu OpenGL 使用固定版本 Windows/WHPX VirGL 运行时及专用 GPU 桌面；面板按需通过 QMP 捕获 GPU 扫描输出。",
+        "longDescription": "协调桌面测试、目标环境不同于宿主机的测试及依赖 Docker 的集成测试。复用合适环境，在内部选择安装和连接流程。在 Windows 和 Linux 容器中管理并发 QEMU 工作客户机及一个持久 Alpine Docker 后端。支持 Ubuntu cloud-init、Windows 应答文件，以及使用已准备 Apple 介质和 bootstrap 包的 Intel macOS Recovery 自动化。Ubuntu 可直接运行预编译产物和原生桌面测试，按需使用 Appium，不安装客户机 Docker 代理或后端凭据。状态面板列出工作虚拟机，并为支持的图形后端显示实时只读屏幕。Windows 11 宿主机使用插件管理、仅含 WHPX 的 QEMU 构建，支持四 vCPU Windows 客户机及热重启。统一 run-test-env.sh 入口根据项目环境配置选择 Docker、Testcontainers 及透明 Appium 产物、文件和服务传输，编译保留在宿主机。可选 Ubuntu OpenGL 使用固定版本 Windows/WHPX VirGL 运行时及专用 GPU 桌面；面板按需通过 QMP 捕获 GPU 扫描输出。",
         "developerName": "QEMU Guests Maintainers",
         "category": "Developer Tools",
         "capabilities": [

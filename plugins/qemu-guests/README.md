@@ -6,7 +6,7 @@ skill 在内部选择、协调所需环境，优先复用合适的已有配置�
 
 [skill 入口](skills/qemu-guests/SKILL.md)集中说明环境选择、共享执行规则和只读状态指引；仅在需要时加载工作客户机准备、macOS、宿主机驱动测试、Alpine 操作与配置、插件维护等参考。普通测试复用合适环境，新安装验证使用隔离资源。Alpine 自动加速回退及真实 Go 代理构建属于后端专用行为，不放宽工作客户机加速器或构建位置规则。
 
-本插件在 Linux 容器和 Windows 上并发运行 QEMU 工作虚拟机，同时保留一个持久 Alpine Linux Docker 后端。工作客户机拥有独立磁盘和无人值守安装介质，是带 Appium 的独立测试环境，宿主测试运行器经 SSH 连接。Alpine 后端独立为宿主机 Docker、Testcontainers 提供服务。
+本插件在 Linux 容器和 Windows 上并发运行 QEMU 工作虚拟机，同时保留一个持久 Alpine Linux Docker 后端。工作客户机拥有独立磁盘和无人值守安装介质，宿主测试运行器经 SSH 连接。Ubuntu 支持直接执行项目原生测试，按需选择 Appium。Alpine 后端独立为宿主机 Docker、Testcontainers 提供服务。
 
 普通 Linux 宿主机上的纯 Docker 流程直接使用 Docker。安装了 QEMU 和 Python 的 Linux 宿主机也可运行工作客户机监督器。
 
@@ -20,7 +20,7 @@ skill 在内部选择、协调所需环境，优先复用合适的已有配置�
 
 | 客户机 | 无人值守安装 | 要求 |
 | --- | --- | --- |
-| Ubuntu | 官方 cloud 镜像、NoCloud seed、SSH 和 Appium bootstrap | 已校验 amd64 cloud-init qcow2 镜像 |
+| Ubuntu | 官方 cloud 镜像、NoCloud seed、SSH 和可选 Appium bootstrap | 已校验 amd64 cloud-init qcow2 镜像 |
 | Windows | 随包 Autounattend.xml 和 PowerShell bootstrap | 英文 amd64、兼容 BIOS 的 ISO，匹配镜像版本，可用 Windows OpenSSH 可选功能 |
 | macOS | Recovery 终端自动化、`startosinstall`、首次启动 product package 和 Appium LaunchAgent | 已准备英文 Intel macOS 安装 ISO、匹配固件和 OpenCore 硬件、宿主 Tesseract，以及在 macOS 构建的 bootstrap product package |
 | 其他 | 自定义 seed 和 QEMU 安装参数 | 对应系统的无人值守安装器和 bootstrap |
@@ -54,6 +54,25 @@ python scripts/whpx_runtime.py
 仅旧系统运行时配置可通过 `install_reboots: 4` 显式允许 Windows 安装期间最多四次冷启动。QEMU 退出而不内部重置；验收前干净退出后，监督器以同一磁盘、seed 和加速器再次启动，优先磁盘而非安装介质。崩溃、停止请求、预算耗尽或原就绪截止时间到达会结束此流程。验收检查 bootstrap 和 Appium 就绪。受管运行时直接支持热重启，拒绝此选项。
 
 每台工作虚拟机有独立 `state_dir`、qcow2 磁盘、监督租约和宿主 SSH 端口，可同时运行多台。分配不同宿主 SSH 端口，并与 Alpine 宿主转发不重叠。工作客户机不要求 Alpine，也不接收 Docker 代理、后端凭据或容器端口隧道。
+
+### Ubuntu 原生测试
+
+优先复用已初始化的兼容客户机。查看 `python scripts/guest-vm.py status <guest.json>`，按[复用规则](skills/qemu-guests/references/work-guests.md#优先复用)核实专用范围、进程、注册信息和租约。空闲时用 `python scripts/guest-vm.py run <guest.json>` 启动，保持监督终端打开。已有环境保留原配置。新建普通 Ubuntu 原生测试机可从 `profiles/ubuntu.json` 省略整个 `appium` 对象，VirGL 初始化仍要求已准备的 Appium 桌面。
+
+在另一终端运行已构建的测试程序。下面使用[冒烟夹具](DEVELOPMENT.md#ubuntu-原生桌面冒烟夹具)示范。宿主需 Python 3.11+、SSH 与 SCP，客户机需运行中的 systemd 用户会话。已在 Ubuntu 24.04 amd64 验证。先核对对应的运行包，输出目录必须是私有父目录下的新路径。
+
+```bash
+python scripts/run-native-test.py /private/guest.json \
+  --input /private/ubuntu-smoke.pyz --report smoke.xml --output-dir /private/run-01 \
+  --package python3-gi --package python3-pytest --package gir1.2-gtk-3.0 \
+  --package gir1.2-atspi-2.0 --package at-spi2-core --package libfaketime \
+  --package xvfb --package xauth --package xdotool --package dbus-daemon \
+  --timeout 90 -- /usr/bin/env GDK_BACKEND=x11 \
+  xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
+  python3 -I -B ubuntu-smoke.pyz -s
+```
+
+命令在独立用户服务内执行，保留退出码、标准输出和错误输出，并收回指定文件。成功退出但缺少声明的报告也会失败。测试结束后确认清理，正常关闭本轮启动的客户机，保留借用的服务、磁盘和预编译运行依赖。详细参数及失败恢复见[测试执行](skills/qemu-guests/references/test-execution.md)。
 
 ### 统一测试环境入口
 
@@ -94,6 +113,13 @@ Ubuntu seed 只携带小型 cloud-init 文本，从只读 seed 介质解包离�
 
 这样初始化的 Linux 客户机自动提供已有 `/usr/bin/java` 和随包原生 classpath 元数据。`TEST_ENV_LINUX_RUNTIME` 仍可作为已有准备或自定义环境的私有覆盖。统一宿主入口在测试前，将初始化指纹与项目需求核对。
 
+### 初始化兼容性
+
+- 注册标识跟随 `state_dir`，改名、旧任务编号和历史创建者不限制复用。操作者可在状态目录放置 `dedicated.json` 限定作用域。活动租约、遗留进程记录和归属不明的资源保留待查。
+- `run --requirements` 和 Appium 测试入口使用同一份初始化比较逻辑。旧磁盘保留原记录，检查 OS、介质和图形后端。新记录还绑定 x86_64 架构、图形模式及 Appium 归档摘要。Appium、Java、初始化桌面尺寸、环境依赖、classpath 或客户机钩子不兼容时使用独立状态目录。宿主准备命令、其他平台声明和测试参数可独立变化。
+- 只改变 Ubuntu 运行包时，锁内检查实际安装状态，按[运行包规则](skills/qemu-guests/references/test-execution.md#运行包与修复)补齐可信缺项。也可在 `run` 或原生测试入口重复指定 `--package`。不卸载多余包，不重写原始初始化记录。新增包成功后仍须验证应用实际能力。
+- 新快照保留有序客户机脚本摘要。缺少分项摘要的旧钩子记录仅在完整 v2 指纹一致时复用。无法确认脚本内容时保留原盘，使用独立初始环境。
+
 ### 项目配置钩子
 
 无法声明式表达的依赖，可在各平台需求中使用 `hooks.host_prepare` 和 `hooks.guest_setup`。宿主条目包含 `command`（字面 argv 数组）、`cwd`（相对需求文件）和 `timeout_seconds`。客户机条目包含相对需求文件的自包含 `script` 路径、`interpreter`（`bash`、`powershell` 或预装 `python3`）、字面 `arguments` 和 `timeout_seconds`（1–3600）。宿主钩子在运行时准备期间、测试之前执行。客户机脚本复制到私有 seed 介质，在运行时解包后、Appium 启动前执行。Linux 配置以安装管理员运行，Windows 以安装测试管理员运行。客户机钩子收到 `TEST_DESKTOP_USER`、`TEST_RUNTIME_ASSETS` 作为不透明运行上下文；使用它们，不硬编码提供方用户名或安装路径。脚本必须前台运行并等待自己的工具，不支持脱离的安装器。
@@ -129,20 +155,20 @@ SSH 传输即使某个停止失败，也尝试停止每条自有隧道，随后�
 
 ### 构建与测试位置
 
-工作虚拟机是运行和测试环境。除非用户明确要求客户机编译，否则应用、测试代码、原生依赖和安装钩子应在宿主机或已有指定构建环境编译，再传输构建产物与预构建依赖。安装客户机、配置 Appium 或运行测试不授权在工作虚拟机编译。不能悄悄回退客户机编译或扩充 CPU、内存容纳构建；应解决宿主构建前提或报告限制。工作虚拟机运行 Appium、应用和测试，普通运行时 JIT 不属于构建。
+工作虚拟机是运行和测试环境，可安装并保留必要的可信预编译运行库、字体和测试工具。除非用户明确要求客户机编译，否则应用、测试代码、原生依赖和安装钩子应在宿主机或已有指定构建环境编译，再传输构建产物与预构建依赖。安装客户机、配置 Appium 或运行测试不授权在工作虚拟机编译。不能悄悄回退客户机编译或扩充 CPU、内存容纳构建；应解决宿主构建前提或报告限制。工作虚拟机运行 Appium、应用和测试，普通运行时 JIT 不属于构建。
 
 ### 安装与运行
 
 1. 安装介质制作支持：`python -m pip install -r scripts/requirements-guests.txt`。
 2. 生成客户机访问密钥：`ssh-keygen -t ed25519 -f ~/.ssh/qemu-work`。
-3. 在与目标客户机相同 OS、CPU 架构的环境准备离线 Appium 运行时。先使用独立官方 Node.js 发行及受支持 npm；链接私有外部库的发行版、Homebrew 可执行文件不是可移植客户机运行时。构建器固定 Appium 3.2.2，不在准备桌面启动应用。Windows 桌面测试示例：
+3. 需要 Appium 时，在与目标客户机相同 OS、CPU 架构的环境准备离线运行时。先使用独立官方 Node.js 发行及受支持 npm；链接私有外部库的发行版、Homebrew 可执行文件不是可移植客户机运行时。构建器固定 Appium 3.2.2，不在准备桌面启动应用。Windows 桌面测试示例：
 
    ```bash
    python scripts/build-appium-runtime.py /private/appium-windows.zip --driver appium-desktop-driver@2.8.0
    ```
 
    项目驱动重复指定 `--driver <pinned-npm-package>`，Appium 插件重复指定 `--plugin <pinned-npm-package>`（根据运行时元数据激活）；不需要驱动的 Appium 服务可省略。驱动前提、SDK、JDK 和应用产物归项目管理。Linux 本地驱动、macOS Xcode 和辅助功能权限需相应平台准备；仅装服务不能证明 UI 自动化可用。
-4. 将示例 JSON 配置复制到检出目录外，提供厂商介质及已验证 SHA-256、客户机密钥、构建器生成的 `appium.runtime_archive`、`appium.sha256`。`appium.host_port` 为 SSH 隧道选择唯一宿主回环端口。路径相对配置解析，`~` 展开为宿主家目录。设置准确 Windows 镜像版本。seed 生成私有账户凭据。
+4. 将示例 JSON 配置复制到检出目录外，提供厂商介质及已验证 SHA-256、客户机密钥。使用 Appium 时另提供构建器生成的 `appium.runtime_archive`、`appium.sha256`。`appium.host_port` 为 SSH 隧道选择唯一宿主回环端口。路径相对配置解析，`~` 展开为宿主家目录。设置准确 Windows 镜像版本。seed 生成私有账户凭据。
 5. 在独立终端检查计划并安装：
 
    ```bash
@@ -150,7 +176,7 @@ SSH 传输即使某个停止失败，也尝试停止每条自有隧道，随后�
    python scripts/guest-vm.py install /path/to/ubuntu.json
    ```
 
-   安装无人值守、前台受监督。`Guest ready` 表示验收成功：已认证 SSH、就绪客户机 Appium 服务，以及 Ubuntu cloud-init 完成。监督器在客户机整个生命周期持续运行。另一客户机在另一个终端启动。日志位于 `state_dir`。
+   安装无人值守、前台受监督。`Guest ready` 表示已通过配置的就绪检查。默认检查认证 SSH、首次 Ubuntu cloud-init 和适用的 Appium 服务。原生 Ubuntu 检查架构与 Python。监督器在客户机整个生命周期持续运行。另一客户机在另一个终端启动。日志位于 `state_dir`。
 6. 从另一终端查看或停止单台虚拟机，之后通过 `run` 重启：
 
    ```bash
@@ -174,7 +200,7 @@ Windows Appium 以专用测试用户在交互客户机会话运行，绝不在 S
 
 macOS 桌面自动化需要项目要求的 Mac2 驱动和兼容完整 Xcode，仅 Command Line Tools 不够。验证所提供 Xcode 归档的 Apple 签名，选择开发目录并完成许可及首次启动初始化。WebDriverAgentMac 需要在指定 macOS 构建环境准备，或明确例外授权在工作虚拟机构建。在专用测试账户给构建的 runner 和 Xcode Helper 授予辅助功能权限；重建可能使授权失效。验证真实会话、原生 source、截图和点击，服务就绪不等于 UI 验收。见 [Mac2 配置文档](https://appium.github.io/appium-mac2-driver/v4/getting-started/)。
 
-有意拒绝含 `backend`、`proxy_binary` 的旧工作配置：移除这些键，添加 `appium`。已有磁盘绝不替换。Windows 将新渲染载荷复制到 `C:/ProgramData/qemu-guests`，运行 bootstrap 替换插件管理的 Docker 任务、环境和凭据。迁移旧盘时，使用已有账户刷新私有客户机自动登录密码。Ubuntu、macOS 操作者应用新 Appium bootstrap 前，移除旧插件管理的 Docker 隧道或服务、环境条目及后端密钥。创建新私有状态目录是完整无人值守路径。
+有意拒绝含 `backend`、`proxy_binary` 的旧工作配置：移除这些键，使用 Appium 时添加 `appium`。已有磁盘绝不替换。Windows 将新渲染载荷复制到 `C:/ProgramData/qemu-guests`，运行 bootstrap 替换插件管理的 Docker 任务、环境和凭据。迁移旧盘时，使用已有账户刷新私有客户机自动登录密码。Ubuntu、macOS 操作者应用新 Appium bootstrap 前，移除旧插件管理的 Docker 隧道或服务、环境条目及后端密钥。创建新私有状态目录是完整无人值守路径。
 
 seed 含生成的客户机账户凭据和 SSH 授权。包括 Windows 在内，状态目录保持私有，位于仓库及共享文件夹外。绝不发布 seed、应答文件或载荷归档。安装拒绝替换已有磁盘和 seed。中断安装用 `run` 继续，介质保留挂载直到验收成功；通过验收的客户机不带安装介质启动。
 

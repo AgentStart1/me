@@ -11,8 +11,8 @@ import tempfile
 import urllib.request
 
 from guest_config import load as guest_config
-from guest_registry import entries, state
-from process_identity import owns_listeners
+from guest_packages import ensure_packages
+from guest_reuse import ready_record, required_packages
 from test_command_tree import TestCommandTree as CommandTree
 from test_appium_proxy import AppiumProxy
 from test_environment_config import load
@@ -42,22 +42,20 @@ def run(config, command, owner=None):
         owner.checkpoint()
         if 'appium' in config:
             guest = guest_config(config['appium']['guest'])
-            if 'requirements' in config:
-                from test_requirements import load as load_requirements
-                required = load_requirements(config['requirements'], guest['os'])
-                recorded = Path(guest['state_dir']) / 'runtime-requirements.json'
-                if not recorded.exists() or json.loads(recorded.read_text())['sha256'] != required['sha256']:
-                    raise ValueError('Guest must be initialized with the project runtime requirements before testing')
+            if 'appium' not in guest:
+                raise ValueError('The Appium adapter requires a guest prepared with Appium')
             if guest['os'] not in {'windows', 'ubuntu'}:
                 raise ValueError('Transparent launch requires a Windows or Linux guest')
             if guest['os'] == 'windows' and os.name != 'nt':
                 raise ValueError('Transparent Windows launches currently require a Windows host')
-            item = next((item for item in entries() if Path(item['state_dir']) == Path(guest['state_dir'])), None)
-            phase, record = state(item) if item else ('unknown', None)
-            if phase != 'ready' or not owns_listeners(record['pid'], [guest['ssh_port']]):
-                raise RuntimeError('The configured work guest must already be ready and own its SSH listener')
             owner.acquire_lease(guest['state_dir'])
             owner.checkpoint()
+            ready_record(guest)
+            packages = ()
+            if 'requirements' in config:
+                from test_requirements import load as load_requirements
+                required = load_requirements(config['requirements'], guest['os'])
+                packages = required_packages(Path(guest['state_dir']), required, guest['os'])
             cache = config['workspace'] / 'build/test-env'
             cache.mkdir(parents=True, exist_ok=True)
             temporary = owner.enter_context(tempfile.TemporaryDirectory(prefix='session-', dir=cache))
@@ -68,6 +66,9 @@ def run(config, command, owner=None):
                 transport = GuestTransport(guest, temporary)
             owner.callback(transport.close)
             owner.checkpoint()
+            if packages:
+                ensure_packages(transport, packages)
+                owner.checkpoint()
             port = free_port()
             transport.forward(['-L', f'127.0.0.1:{port}:127.0.0.1:{getattr(transport, "appium_port", 4723)}'])
             owner.checkpoint()

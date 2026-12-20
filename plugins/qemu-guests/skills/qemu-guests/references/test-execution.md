@@ -1,8 +1,25 @@
-# 宿主机驱动测试
+# 测试执行与结果回收
 
 阅读[统一入口](../../../README.md#统一测试环境入口)，以及下方符合项目运行时和传输需求的章节。复用项目已有命令，遵循 SKILL.md 的构建位置与项目独立性规则。
 
-## 运行需求与初始化
+## 运行包与修复
+
+1. 先看项目实际入口、目标架构、可执行文件和运行环境。在 Ubuntu 内检查 `dpkg-query`、程序版本、Python 导入、动态库解析和字体匹配。普通测试授权允许在匹配的受管工作机补齐必要的可信预编译运行包。保留其他项目已安装的依赖。
+2. 运行前查看来源与依赖计划。Ubuntu 的 `--package` 可重复，支持 `python3-tk`、`libfaketime`、`xclip`、`fonts-noto-cjk`、pytest 和无障碍组件等，见 [运行包清单](../../../scripts/guest_packages.py)。脚本查询实际已装包，只对允许的缺项模拟 APT 计划，拒绝移除、升级和构建工具，单次安装后重新查询。索引、来源、权限或计划有问题时保留首败，不做全系统升级或随意添加软件源。
+3. 其他依赖先检查可信预编译包及其传递依赖。Python 使用与目标解释器、ABI 和平台匹配的 wheel，在隔离环境中用 `python -m pip install --no-index --find-links <wheelhouse> --only-binary=:all: --require-hashes -r <locked-requirements>` 安装。缺 wheel 时在构建环境出件，禁止回退 sdist 或运行未经审查的构建钩子。
+4. 缺库、自己暂存文件的执行位或本轮隔离服务异常时，保留首次日志，定位并做一次范围明确的修复，再用原命令和新输出目录复验。不要改共享目录权限、关闭别人的桌面、跳过校验或反复重跑产品用例。修复无效时报告剩余缺口，区分环境失败、产品失败和清理未确认。
+
+## Ubuntu 原生测试
+
+项目可直接使用已构建的可执行文件、系统无障碍接口和普通测试命令。无需为运行测试引入 Appium、Java、Docker、私有 RPC 或插件分支。按[工作客户机准备](work-guests.md#优先复用)核对并启动环境。已有 Appium 客户机保留启动验收，原生测试不连接 Appium。
+
+`scripts/run-native-test.py` 面向有 systemd 用户会话、支持 `systemd-run --expand-environment=no` 的 Ubuntu amd64。宿主使用 Python 3.11+、SSH 和 SCP。一次调用获取测试租约，核对受监督进程、SSH 端口及固定密钥，在新私有目录校验传输摘要，以普通用户在有时限的临时服务运行前台命令。工具只负责传递产物和执行已审查的测试命令，不提供不受信任代码的沙箱。
+
+- 用 `--input` 传单个预构建文件，`--executable` 另为本次副本添加执行位。可重复指定，文件名须简单且互不重名。用 `--report` 声明工作目录内要取回的普通文件名。每次使用私有父目录下尚不存在的 `--output-dir`。
+- X11 用例可按[示例](../../../README.md#ubuntu-原生测试)启动独立 Xvfb 与 D-Bus。确认屏幕、AT-SPI 可见性与真实输入反馈。要求 GPU、Wayland 或实体桌面的测试保留目标会话，不以 Xvfb 代替。模拟时间只传给被测进程。
+- 检查 `exit-code.txt`、`stdout.log`、`stderr.log` 和声明的报告，包括跳过数、应用状态及失败证据。测试失败仍收集现有报告，零退出但缺报告也失败。确认本轮用户服务退出后回收临时目录与租约。传输中断、报告校验失败或无法确认清理时，保留租约和现场。先检查本轮私有输出中的 `recovery.json`，核对客户机、目录和用户服务归属，取回证据并确认清理后再恢复。虚拟机正常关机由本轮启动者单独执行。
+
+## Appium 运行需求与初始化
 
 可移植依赖需求留在项目中：Java 和 Appium 版本、正常驱动或插件依赖、系统运行库、预构建原生 classpath 坐标及桌面尺寸。虚拟机硬件、介质、SSH、加速器设置、预构建包位置和操作者启动命令留在项目外。通过 `scripts/prepare-appium-runtime.py` 打包已准备的本地扩展、预构建产物及 Windows 宿主机编译的显示辅助工具。`--requirements` 配合 `--platform` 还会执行项目声明的宿主机准备钩子。使用 `scripts/guest-vm.py install <private-profile> --requirements <project-requirements>` 自动配置桌面。新初始化 Linux 客户机提供已准备的 JDK 和原生元数据，无需私有 Linux 传输覆盖。
 

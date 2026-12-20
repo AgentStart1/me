@@ -176,15 +176,13 @@ class EnvironmentOwnerTests(unittest.TestCase):
         self.assertEqual(self.record()['phase'], 'cleanup-uncertain')
 
     def test_real_run_retains_lease_when_transport_masks_proxy_failure(self):
-        guest = {'os': 'ubuntu', 'state_dir': str(self.home), 'ssh_port': 2222}
+        guest = {'os': 'ubuntu', 'state_dir': str(self.home), 'ssh_port': 2222, 'appium': {}}
         transport = Mock(); transport.close.side_effect = OSError('transport cleanup failed')
         proxy = Mock(); proxy.close.side_effect = CleanupUncertain('creation unresolved')
         opener = Mock(); opener.open.return_value = io.BytesIO(b'{"value":{"ready":true}}')
         tree = Mock(); tree.start.return_value.wait.return_value = 0
         patches = {'guest_config': Mock(return_value=guest),
-                   'entries': Mock(return_value=[{'state_dir': str(self.home)}]),
-                   'state': Mock(return_value=('ready', {'pid': 123})),
-                   'owns_listeners': Mock(return_value=True), 'LinuxTransport': Mock(return_value=transport),
+                   'ready_record': Mock(return_value={'pid': 123}), 'LinuxTransport': Mock(return_value=transport),
                    'AppiumProxy': Mock(return_value=proxy), 'CommandTree': Mock(return_value=tree)}
         with patch.multiple(environment, **patches), \
                 patch.object(environment.urllib.request, 'build_opener', return_value=opener), \
@@ -498,7 +496,7 @@ class EnvironmentOwnerTests(unittest.TestCase):
         self.assertEqual(self.record()['phase'], 'cleanup-uncertain')
 
     def test_real_run_preserves_wait_cancellation_before_process_tree_cleanup(self):
-        guest = {'os': 'ubuntu', 'state_dir': str(self.home), 'ssh_port': 2222}
+        guest = {'os': 'ubuntu', 'state_dir': str(self.home), 'ssh_port': 2222, 'appium': {}}
         transport, proxy, tree = Mock(), Mock(), Mock()
         cancellation = Cancelled(2)
         tree.start.return_value.wait.side_effect = cancellation
@@ -507,9 +505,7 @@ class EnvironmentOwnerTests(unittest.TestCase):
         opener = Mock()
         opener.open.return_value = io.BytesIO(b'{"value":{"ready":true}}')
         patches = {'guest_config': Mock(return_value=guest),
-                   'entries': Mock(return_value=[{'state_dir': str(self.home)}]),
-                   'state': Mock(return_value=('ready', {'pid': 123})),
-                   'owns_listeners': Mock(return_value=True), 'LinuxTransport': Mock(return_value=transport),
+                   'ready_record': Mock(return_value={'pid': 123}), 'LinuxTransport': Mock(return_value=transport),
                    'AppiumProxy': Mock(return_value=proxy), 'CommandTree': Mock(return_value=tree)}
         with patch.multiple(environment, **patches), \
                 patch.object(environment.urllib.request, 'build_opener', return_value=opener), \

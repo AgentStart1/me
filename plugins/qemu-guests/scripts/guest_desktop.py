@@ -14,7 +14,7 @@ def validate(value, system, graphical):
             raise ValueError(f'desktop.{name} must be an integer in {low}..{high}')
         result[name] = number
     packages = value.get('packages', [])
-    if not isinstance(packages, list) or any(not isinstance(p, str) or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*', p) for p in packages):
+    if not isinstance(packages, list) or any(not isinstance(p, str) or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*[a-z0-9]', p) for p in packages):
         raise ValueError('desktop.packages must contain runtime package names')
     if system == 'windows' and packages:
         raise ValueError('Windows desktop dependencies must be provided as prebuilt runtime artifacts')

@@ -21,7 +21,7 @@ def verify_rollover():
     desktop = Atspi.get_desktop(0)
     # Only the application sees a simulated date. Test deadlines and D-Bus use real time.
     environment = dict(os.environ, LD_PRELOAD=str(library), FAKETIME='@2030-12-31 23:59:45',
-                       FAKETIME_DONT_FAKE_MONOTONIC='1', TZ='UTC')
+                       FAKETIME_DONT_FAKE_MONOTONIC='1', TZ='UTC', GIO_USE_VFS='local')
     app = subprocess.Popen([sys.executable, '-I', '-B', ARCHIVE, '--window'], env=environment)
     try:
         def await_state(year, checked, seconds):

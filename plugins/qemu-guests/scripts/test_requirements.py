@@ -39,12 +39,16 @@ def capture(path, system):
                          Path(item['script']).read_bytes()) for index, item in enumerate(hooks['guest_setup']))
     staged_hooks = [{**item, 'script': guest_files[index][0]} for index, item in enumerate(hooks['guest_setup'])]
     digest = hashlib.sha256(contents)
+    scripts = []
     if guest_files:
         scripts = [{'script': requirements['hooks']['guest_setup'][index]['script'],
                     'sha256': hashlib.sha256(body).hexdigest()}
                    for index, (_name, body) in enumerate(guest_files)]
         digest.update(json.dumps({'guest_scripts_v2': scripts}, sort_keys=True, separators=(',', ':')).encode())
     record = {'desktop': desktop, 'runtime': requirements, 'hooks': hooks, 'sha256': digest.hexdigest()}
+    if scripts:
+        # Retain just the ordered hashes, never the script contents or a mutable source path.
+        record['guest_scripts_v2'] = scripts
     return InitializationSnapshot(contents, json.dumps(record).encode(), guest_files, json.dumps(staged_hooks).encode())
 
 

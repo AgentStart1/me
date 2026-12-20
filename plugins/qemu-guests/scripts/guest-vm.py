@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Supervised, concurrent Appium test VMs; the Alpine Docker backend is independent."""
+"""Supervised, concurrent work VMs; the Alpine Docker backend is independent."""
 import argparse
 import json
 import os
@@ -13,7 +13,11 @@ import uuid
 
 from guest_config import load, verify_inputs
 from guest_seed import prepare_seed
-from guest_registry import register
+from guest_registry import register, state
+from guest_reuse import (check_endpoints, check_idle, check_installation, check_registration, check_scope,
+                         installation_record, required_packages)
+from guest_packages import ensure_packages
+from test_guest_transport import GuestTransport
 from process_identity import identity, owns_listeners, terminate, write_record
 from resource_ownership import Cancelled, defer_cancellation, signals
 
@@ -92,24 +96,40 @@ def acceptance(config, home):
     if config['os'] == 'macos':
         remote = '/bin/bash /opt/qemu-guests/verify-macos.sh'
     elif config['os'] == 'ubuntu':
-        remote = 'sudo python3 /opt/qemu-guests/verify.py'
+        remote = ('sudo python3 /opt/qemu-guests/verify.py' if 'appium' in config
+                  or config.get('qemu_runtime') == 'virgl-whpx' else
+                  'test "$(dpkg --print-architecture)" = amd64 && /usr/bin/python3 -I -B -V')
         if not (home / 'installed.json').exists():
             remote = ('status=$(sudo cloud-init status --format=json) && printf \'%s\' "$status" | '
                       'python3 -c "import json,sys; sys.exit(json.load(sys.stdin)[\'status\'] != \'done\')" && '
                       + remote)
     else:
         remote = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/ProgramData/qemu-guests/verify.ps1'
-    return ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
+    policy = 'yes' if (home / 'known_hosts').is_file() else 'accept-new'
+    return ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=' + policy,
             '-o', 'UserKnownHostsFile=' + str(home / 'known_hosts'), '-o', 'ConnectTimeout=3',
             '-i', config['access_key'], '-p', str(config['ssh_port']),
             config['ssh_user'] + '@127.0.0.1', remote]
 
 
-def installation_record(config):
-    record = {'os': config['os'], 'media_sha256': config['media_sha256']}
-    if config.get('qemu_runtime') == 'virgl-whpx':
-        record['graphics_backend'] = 'virgl'
-    return record
+def runtime_checks(config, home):
+    packages = config.get('packages', ())
+    if 'runtime_requirements' in config:
+        from initialization_snapshot import record_for
+        packages = (*packages, *required_packages(home, record_for(config), config['os']))
+    return packages
+
+
+def prepare_runtime(config, home, packages):
+    if not packages:
+        return
+    if not (home / 'known_hosts').is_file():
+        raise RuntimeError('Cannot prepare runtime without a pinned SSH host key')
+    transport = GuestTransport(config, home / 'session')
+    try:
+        ensure_packages(transport, packages)
+    finally:
+        transport.close()
 
 
 def initialize(config, home):
@@ -118,8 +138,9 @@ def initialize(config, home):
         from windows_image import editions, select
         config = {**config, 'windows_image': select(editions(config['installer_iso']),
                   config.get('windows_image', 'Windows 10 Pro'), config['graphical'])}
-    if (home / 'disk.qcow2').exists() or (home / 'seed').exists():
-        raise ValueError('Disk/seed already exists; preserve incomplete installation for inspection. Use run to resume.')
+    if any((home / name).exists() for name in ('disk.qcow2', 'seed', 'seed.iso', 'installation.json',
+                                                 'installed.json', 'runtime-requirements.json')):
+        raise ValueError('Installation state already exists; inspect before resuming with run')
     image_tool = config.get('qemu_img', 'qemu-img')
     if config.get('base_image'):
         subprocess.run([image_tool, 'convert', '-O', 'qcow2', config['base_image'], str(home / 'disk.qcow2')], check=True)
@@ -169,18 +190,21 @@ def supervise(config, home, installing):
             lease.mkdir()
             acquired = True
             write_record(lease / 'owner.json', {'pid': os.getpid(), 'identity': identity(os.getpid()), 'token': token})
-        existing = read_record(home)
-        if existing:
+        check_idle(home)
+        if (home / 'running.json').exists():
             raise RuntimeError('Retained VM ownership record; inspect status before recovery')
-        register(config, home)
+        check_registration(config, home)
+        check_endpoints(config)
+        packages = ()
         if installing:
             initialize(config, home)
         else:
-            if not (home / 'disk.qcow2').is_file() or not (home / 'installation.json').is_file():
-                raise ValueError('No initialized disk; run install first')
-            installed = json.loads((home / 'installation.json').read_text())
-            if installed != installation_record(config):
-                raise ValueError('OS/media/graphics changed; use a new state_dir')
+            check_installation(config, home)
+            if ((home / 'installed.json').exists() and not config['acceptance']
+                    and not (home / 'known_hosts').is_file()):
+                raise ValueError('Missing pinned host key for installed guest; inspect before reconnecting')
+            packages = runtime_checks(config, home)
+        register(config, home)
         # Interrupted installations keep their seed attached when resumed.
         boot_install = not (home / 'installed.json').exists()
         with open(home / 'qemu.log', 'ab') as qemu_log:
@@ -203,6 +227,7 @@ def supervise(config, home, installing):
             next_machine_probe = 0
             stopping = False
             accepted = False
+            runtime_failure = None
             reboot_count = 0
             while True:
                 request_path = home / ('stop-' + token + '.json')
@@ -271,15 +296,33 @@ def supervise(config, home, installing):
                             with open(home / 'acceptance.log', 'ab') as log:
                                 result = subprocess.run(acceptance(config, home), stdout=log, stderr=log, timeout=15)
                             if result.returncode == 0 and child.poll() is None and alive(record):
+                                # Do not retry or publish readiness after a failed package operation.
+                                try:
+                                    prepare_runtime(config, home, packages)
+                                except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as error:
+                                    runtime_failure = error
+                                    stopping = True
+                                    record = {**record, 'phase': 'stopping'}
+                                    write_record(home / 'running.json', record)
+                                    print('Runtime check failed. Requesting ACPI shutdown.', file=sys.stderr, flush=True)
+                                    if child.poll() is None:
+                                        child.stdin.write(b'system_powerdown\n')
+                                        child.stdin.flush()
+                                    continue
+                                if child.poll() is not None or not alive(record) or request_path.exists():
+                                    continue
                                 record = {**record, 'phase': 'ready'}
                                 accepted = True
+                                if boot_install:
+                                    write_record(home / 'installed.json', {'os': config['os']})
                                 write_record(home / 'running.json', record)
-                                write_record(home / 'installed.json', {'os': config['os']})
-                                print('Guest ready; SSH and Appium acceptance passed. Session remains supervised.', flush=True)
+                                print('Guest ready. Configured acceptance passed. Session remains supervised.', flush=True)
                         except subprocess.TimeoutExpired:
                             pass
                         next_probe = time.monotonic() + 3
                 time.sleep(.2)
+            if runtime_failure is not None:
+                raise runtime_failure
             if child.returncode and not stopping:
                 raise RuntimeError('QEMU exited unsuccessfully; inspect qemu.log')
             if record['phase'] != 'ready' and not stopping:
@@ -296,10 +339,17 @@ def supervise(config, home, installing):
                         child.kill()
                 child.wait(timeout=15)
             if acquired:
+                owner_path = lease / 'owner.json'
+                if owner_path.exists() and json.loads(owner_path.read_text()).get('token') != token:
+                    raise RuntimeError('Session lease changed during cleanup; inspect retained state')
                 if record is not None:
+                    if (home / 'running.json').exists():
+                        retained = read_record(home)
+                        if not isinstance(retained, dict) or retained.get('token') != token:
+                            raise RuntimeError('Running guest changed during cleanup; inspect retained state')
                     (home / 'running.json').unlink(missing_ok=True)
                     (home / ('stop-' + token + '.json')).unlink(missing_ok=True)
-                (lease / 'owner.json').unlink(missing_ok=True)
+                owner_path.unlink(missing_ok=True)
                 lease.rmdir()
 
 
@@ -309,47 +359,52 @@ def main(argv=None):
     parser.add_argument('profile', type=Path)
     parser.add_argument('--force', action='store_true', help='force stop the owned guest process')
     parser.add_argument('--requirements', type=Path, help='Portable project desktop runtime requirements')
+    parser.add_argument('--package', action='append', default=[], help='Ubuntu binary runtime package for run (repeatable)')
     args = parser.parse_args(argv)
     config = load(args.profile)
     home = Path(config['state_dir'])
+    if args.package:
+        if args.action != 'run' or config['os'] != 'ubuntu':
+            raise ValueError('--package requires run and Ubuntu')
+        config['packages'] = args.package
     if args.requirements:
+        if 'appium' not in config:
+            raise ValueError('Desktop requirements need Appium. Use --package for native Ubuntu tests')
         from test_requirements import apply
         config = apply(config, args.requirements)
         if args.action == 'run':
-            recorded = home / 'runtime-requirements.json'
-            if not recorded.exists() or json.loads(recorded.read_text())['sha256'] != config['runtime_requirements']['sha256']:
-                raise ValueError('Existing VM was not initialized with these runtime requirements; use a new state directory')
-    elif (home / 'runtime-requirements.json').exists():
-        requirements = json.loads((home / 'runtime-requirements.json').read_text())
-        config = {**config, 'desktop': requirements['desktop'], 'runtime_requirements': requirements}
+            # Early diagnostic before preparing any runtime. Check again under session.lock.
+            runtime_checks(config, home)
     if args.action == 'plan':
         from whpx_runtime import prepare
         config = prepare(config, build_runtime=False)
         print(json.dumps(arguments(config, home, True), indent=2))
         return
     if args.action in {'status', 'stop'}:
-        record = read_record(home)
-        try:
-            running = bool(record and alive(record))
-            owner_path = home / 'session.lock' / 'owner.json'
-            owner = json.loads(owner_path.read_text()) if owner_path.exists() else None
-            supervised = bool(owner and alive(owner) and record and owner['token'] == record['token'])
-        except (OSError, ValueError):
-            if args.action == 'stop':
-                raise RuntimeError('Process inspection unknown; refusing stop')
-            print(json.dumps({'name': config['name'], 'phase': 'unknown'}))
-            return
+        phase, record = state(config)
         if args.action == 'status':
-            phase = record['phase'] if running and supervised else 'recovery-required' if record or (home / 'session.lock').exists() else 'stopped'
-            print(json.dumps({'name': config['name'], 'phase': phase, 'pid': record['pid'] if running else None}))
+            print(json.dumps({'name': config['name'], 'phase': phase,
+                              'pid': record['pid'] if record else None,
+                              'dedicated': (home / 'dedicated.json').exists(),
+                              'test_lease': (home / 'test-environment.lock').exists()}))
         else:
-            if not running:
-                raise RuntimeError('No verified running guest; retained state requires inspection')
-            if not supervised:
-                raise RuntimeError('Supervisor is gone; inspect retained process/lease before manual recovery')
-            write_record(home / ('stop-' + record['token'] + '.json'), {'force': args.force})
+            from test_environment_owner import TestEnvironmentOwner
+            check_scope(home)
+            if record is None or phase not in {'booting', 'ready', 'paused', 'stopping'}:
+                raise RuntimeError('No verified supervised guest; inspect retained state before recovery')
+            # Serialize the stop request with tests. A new test also checks for a pending stop.
+            with TestEnvironmentOwner(home):
+                current_phase, current = state(config)
+                if current != record or current_phase != phase:
+                    raise RuntimeError('Guest ownership or state changed; refusing stop')
+                write_record(home / ('stop-' + record['token'] + '.json'), {'force': args.force})
             print('Stop requested; the supervising session will report completion.')
         return
+    check_idle(home)
+    if args.action == 'run' and not home.is_dir():
+        raise ValueError('No initialized disk; run install first')
+    if (home / 'session.lock').exists() or (home / 'running.json').exists():
+        raise RuntimeError('Active or retained work session; inspect ownership before recovery')
     from whpx_runtime import prepare
     config = prepare(config)
     def cancel(number, _frame):
