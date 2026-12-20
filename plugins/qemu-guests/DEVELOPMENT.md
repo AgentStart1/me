@@ -8,6 +8,30 @@ skill 入口负责通用的环境选择、使用项目的独立性、构建位�
 
 只修改指引时，验证可移植 frontmatter、相对链接和两套生成发行包。维护参考中列出的后端辅助测试使用夹具。`scripts/build-docker-proxy.sh` 是实际后端操作，可能安装 Go 并编译代理，不得列入纯离线验证。原生虚拟机、重启、桌面和 Testcontainers 验收仍是各自限定范围、使用隔离资源的独立测试。
 
+## Ubuntu 原生桌面冒烟夹具
+
+这是独立的真实桌面检查，不走 Appium、Java 或 Docker。宿主使用和目标相同的小版本 CPython（Ubuntu 24.04 amd64 使用 3.12），从插件目录构建只含应用和 pytest 驱动字节码的归档。使用新的输出文件，记录 SHA-256。宿主的 `--collect-only` 仅验证收集。
+
+```bash
+python tests/fixtures/ubuntu-desktop/build.py ../../build/ubuntu-smoke.pyz
+python -I -B ../../build/ubuntu-smoke.pyz --collect-only
+```
+
+确认受管客户机可用并持有测试租约后，将归档传到本轮私有空目录并复核摘要。核对发行版运行包 `python3-gi python3-pytest gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core libfaketime xvfb xauth xdotool dbus-daemon`，要求 pytest 7+。不要在客户机执行构建器。以普通用户在该目录内运行，使用独立的 X11 和会话总线。
+
+```bash
+umask 077
+mkdir -m 700 runtime || exit 1
+env -u AT_SPI_BUS_ADDRESS -u NO_AT_BRIDGE XDG_RUNTIME_DIR="$PWD/runtime" GDK_BACKEND=x11 \
+  xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
+  /usr/bin/python3 -I -B ubuntu-smoke.pyz -s >smoke.log 2>&1
+result=$?
+printf '%s\n' "$result" >exit-code
+exit "$result"
+```
+
+仅 GTK 子进程使用模拟时钟。检查同一进程内 AT-SPI 可见的复选框从 2030 年未选中，经 X11 指针点击变成选中，到 2031 年仍选中。外层设置超时，确认退出码为 0、`smoke.xml` 一项通过且无跳过，并核对 `smoke.log` 三次观察。失败也先回收现有报告、日志和退出码，私下保留首败。确认本轮进程退出后清理本轮目录和租约，重启后在新目录复验，保留已装运行包。
+
 ## Windows 工具回退路径
 
 在 Git Bash 中配合单独的 MSYS2 安装运行 `bash ./tests/test-msys2-path.sh`，检查回退路径顺序、重复初始化、已有命令选择，以及代理变量向子 Bash 的传递。测试还会启动可用的 QEMU 和 xorriso 二进制检查版本，不使用虚拟机。
