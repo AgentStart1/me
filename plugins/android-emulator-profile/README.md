@@ -84,4 +84,4 @@ Git Bash 路径转换输出按 UTF-8 读取，不受 Windows ANSI 代码页影�
 
 ## 开发
 
-离线回归套件及源码检出前提见[仓库开发文档](../../DEVELOPMENT.md#shell-边界回归测试)。
+离线回归套件及源码检出前提见源仓库的 [Shell 边界回归测试](https://github.com/storytellerF/me/blob/main/docs/testing.md#shell-边界回归测试)。

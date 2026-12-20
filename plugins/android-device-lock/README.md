@@ -67,4 +67,4 @@ Windows 使用 Ctrl+C 或原生 Ctrl+Break 平滑取消。Git Bash `kill -TERM` 
 
 ## 开发
 
-离线回归套件及源码检出前提见[仓库开发文档](../../DEVELOPMENT.md#shell-边界回归测试)。
+离线回归套件及源码检出前提见源仓库的 [Shell 边界回归测试](https://github.com/storytellerF/me/blob/main/docs/testing.md#shell-边界回归测试)。
