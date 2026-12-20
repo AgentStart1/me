@@ -21,6 +21,10 @@ if __name__ == '__main__':
     parser.add_argument('profile')
     args = parser.parse_args()
     config = load(args.profile)
+    if 'appium' not in config:
+        parser.error('Native Ubuntu profile has no Appium endpoint')
+    from guest_reuse import check_scope
+    check_scope(Path(config['state_dir']))
     print(f'Appium endpoint: http://127.0.0.1:{config["appium"]["host_port"]}', flush=True)
     # OpenSSH verifies/pins the guest host key using the operator known_hosts.
     raise SystemExit(subprocess.call(command(config)))

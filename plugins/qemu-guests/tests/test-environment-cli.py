@@ -35,15 +35,13 @@ class EnvironmentCliTests(unittest.TestCase):
                 config['docker'] = home / 'backend.profile'
             elif mode == 'guest':
                 config['appium'] = {'guest': home / 'guest.json'}
-            guest = {'os': 'ubuntu', 'state_dir': str(state), 'ssh_port': 2222}
+            guest = {'os': 'ubuntu', 'state_dir': str(state), 'ssh_port': 2222, 'appium': {}}
             tree, transport, proxy = Mock(), Mock(), Mock()
             tree.start.return_value.wait.return_value = 23
             opener = Mock()
             opener.open.return_value = io.BytesIO(b'{"value":{"ready":true}}')
             patches = {'load': Mock(return_value=config), 'guest_config': Mock(return_value=guest),
-                       'entries': Mock(return_value=[{'state_dir': str(state)}]),
-                       'state': Mock(return_value=('ready', {'pid': 123})),
-                       'owns_listeners': Mock(return_value=True), 'LinuxTransport': Mock(return_value=transport),
+                       'ready_record': Mock(return_value={'pid': 123}), 'LinuxTransport': Mock(return_value=transport),
                        'AppiumProxy': Mock(return_value=proxy), 'CommandTree': Mock(return_value=tree)}
             resources.enter_context(patch.multiple(environment, **patches))
             resources.enter_context(patch.object(environment.urllib.request, 'build_opener', return_value=opener))

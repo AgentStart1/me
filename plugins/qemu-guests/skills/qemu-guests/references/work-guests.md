@@ -2,17 +2,24 @@
 
 遵循 SKILL.md 中共同的项目独立性、构建位置和资源归属规则。下方路径相对于已安装插件根目录，从使用插件的项目调用前先解析绝对路径。
 
+## 优先复用
+
+1. 从私有配置解析实际 `state_dir`，与注册信息核对。用 `scripts/guest-vm.py status <profile>` 查看监督状态、专用标记和测试租约，再核对磁盘、`installation.json`、`installed.json`、运行需求和实际进程。状态目录相同的改名配置仍指向同一台客户机。缺少验收回执时先调查未完成安装，不能当作空闲成品。
+2. 检查 `dedicated.json`、`running.json`、`session.lock`、`test-environment.lock`、待处理停止请求以及磁盘和端口占用。专用标记由操作者放在私有状态目录，格式为 `{"scope":"example"}`，仅允许已有匹配的 `QEMU_GUEST_SCOPE` 使用。不要从标记推导授权、自行设置作用域或删除标记。没有专用标记的匹配环境默认共享。
+3. 已停机、兼容且无占用时用 `run` 启动。有效的 `session.lock` 保护现有监督会话，不得重复启动或接管。借用已就绪的共享客户机时，先排除其他任务及人工占用。测试入口须取得独占的 `test-environment.lock`，持锁核实原生身份和监听器后再执行测试。已有测试租约或遗留锁会阻止借用。测试结束后保留原监督会话。
+4. 区分磁盘兼容性和本次测试需求。核对 OS、x86_64 架构、介质摘要、图形后端及既有初始化。Appium 桌面尺寸、随包运行时、依赖清单或客户机初始化脚本不兼容时说明差异，另选环境。测试参数、宿主准备、单次命令的环境变量、独立 Xvfb 尺寸和可补齐的运行包无需重装。按[测试执行](test-execution.md)复验实际能力，不改旧回执。
+
 ## 安装与连接
 
 使用 `scripts/guest-vm.py install|run|stop|status|plan <guest.json>`。客户机 JSON 配置与 Alpine `.profile` 不同。多个工作虚拟机可以同时运行，各自使用独立状态目录、磁盘、租约及宿主机 SSH 端口。不在工作客户机安装 Docker 代理或后端凭据；宿主机 Docker、Testcontainers 保持独立。
 
 Ubuntu 使用经过验证的 cloud-init 镜像。Windows 使用适合兼容介质的 BIOS/MBR amd64 无人值守应答文件。介质、运行时归档及准确配置字段见[安装说明](../../../README.md#安装与运行)；不支持的安装器使用[自定义适配器](../../../README.md#自定义无人值守适配器)。Intel macOS 在规划或安装前先阅读 [macOS 准备](macos.md)。
 
-在与目标操作系统和 CPU 架构匹配的指定准备环境中，通过 `scripts/build-appium-runtime.py` 准备 Appium。显式固定项目所需驱动版本（Windows 桌面示例：`--driver appium-desktop-driver@2.8.0`）。在配置 `appium` 对象中提供归档、校验和和唯一宿主机端口。通过 `scripts/connect-appium.py` 连接，首次核对 SSH 主机密钥指纹。Windows 使用持久自动登录测试账户及交互登录任务，让应用只在客户机桌面打开。应用产物暂存和后端连通性由项目自身测试工具安排。不得将项目路径、应用包、测试命令、凭据或特定项目 SDK 固化到本插件中。
+新建普通 Ubuntu 原生测试机可省略整个 `appium` 对象，使用 SSH、Python 和项目入口。已有 Appium 客户机保留原配置，也可以运行原生测试。VirGL 桌面初始化仍使用原有图形方案。需要 Appium 时，在与目标操作系统和 CPU 架构匹配的指定准备环境中，通过 `scripts/build-appium-runtime.py` 准备 Appium。显式固定项目所需驱动版本（Windows 桌面示例：`--driver appium-desktop-driver@2.8.0`）。在配置 `appium` 对象中提供归档、校验和和唯一宿主机端口。通过 `scripts/connect-appium.py` 连接，首次核对 SSH 主机密钥指纹。Windows 使用持久自动登录测试账户及交互登录任务，让应用只在客户机桌面打开。应用产物暂存和后端连通性由项目自身测试工具安排。不得将项目路径、应用包、测试命令、凭据或特定项目 SDK 固化到本插件中。
 
 准备时通过 JSON `graphical` 布尔值选择桌面组件（Ubuntu XFCE/LightDM，或 Windows Server Desktop Experience，相对于 Core）。图形客户机设置不同且仅监听回环的 `qmp_port`，供面板只读捕获。无显示的 macOS 也需要私有 QMP 执行 Recovery 自动化。捕获支持缺失时先调查，不要仅为填充面板就修改运行中客户机。
 
-新安装前验证运行时平台和 x64 架构，不根据宿主机系统推断，也不接受缺失元数据。保留已有记录：客户机钩子指纹 v2 要求旧钩子环境独立重新初始化；不含客户机钩子的指纹仍兼容。不通过重置磁盘或修补指纹来迁就变化的要求。
+安装 Appium 前验证运行时平台和 x64 架构。不根据宿主机系统推断，也不接受缺失元数据。旧版钩子记录无法证明脚本一致时，使用独立状态目录。具体边界见[初始化兼容性](../../../README.md#初始化兼容性)。
 
 ## Windows 受管运行时
 
