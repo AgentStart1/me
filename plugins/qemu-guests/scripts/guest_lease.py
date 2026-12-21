@@ -19,7 +19,7 @@ STOP = 'stop.lock'
 
 
 class ScopeUnavailable(RuntimeError):
-    """An existing supervisor must keep its child while new access is denied."""
+    """The current operator cannot start, borrow or stop this guest."""
 
 
 def _dedicated_scope(home):
@@ -78,7 +78,7 @@ def mutex(path, *, wait=False):
         os.close(fd)
 
 
-def _location(path):
+def location(path):
     # A copied directory or another PID namespace cannot attest to process death.
     namespace = os.readlink('/proc/self/ns/pid') if os.name == 'posix' else ''
     parts = [socket.gethostname(), namespace, os.path.normcase(str(path.resolve()))]
@@ -87,7 +87,7 @@ def _location(path):
 
 def create(path, token):
     """Publish a complete, side-effect-free reservation before starting work."""
-    record = {'version': 1, 'location': _location(path), 'pid': os.getpid(),
+    record = {'version': 1, 'location': location(path), 'pid': os.getpid(),
               'identity': identity(os.getpid()), 'token': token, 'phase': 'preparing',
               'work': {'kind': 'idle'}}
     if not record['identity']:
@@ -110,20 +110,25 @@ def read(path):
     return json.loads((path / 'owner.json').read_text(encoding='utf-8'))
 
 
-def retired_process(record):
-    """A changed executable alone can be exec(), not a different process."""
+def valid_process(record):
+    if type(record['pid']) is not int or not 0 < record['pid'] < 2**32:
+        return False
     previous = record['identity']
     if (not isinstance(previous, list) or len(previous) != 2
             or not isinstance(previous[0], str) or not os.path.isabs(previous[0])):
         return False
     born = previous[1]
     if os.name == 'nt':
-        if type(born) is not int or born <= 0:
-            return False
-    elif not isinstance(born, str) or not re.fullmatch(r'[1-9][0-9]*', born):
+        return type(born) is int and born > 0
+    return isinstance(born, str) and bool(re.fullmatch(r'[1-9][0-9]*', born))
+
+
+def retired_process(record):
+    """A changed executable alone can be exec(), not a different process."""
+    if not valid_process(record):
         return False
     current = identity(record['pid'])
-    return current is None or current[1] != born
+    return current is None or current[1] != record['identity'][1]
 
 
 def _contents(path, allow_draining=False):
@@ -146,7 +151,7 @@ def _checked_owner(path):
     if (not isinstance(record, dict)
             or set(record) != {'version', 'location', 'pid', 'identity', 'token', 'phase', 'work'}
             or type(record['version']) is not int or record['version'] != 1
-            or record['location'] != _location(path)
+            or record['location'] != location(path)
             or not re.fullmatch('[0-9a-f]{32}', record['token'])
             or not isinstance(record['work'], dict) or not isinstance(record['work'].get('kind'), str)
             or record['phase'] not in ('preparing', 'active', 'cleanup-uncertain')

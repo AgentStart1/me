@@ -13,6 +13,14 @@ def integer(value, label, low, high):
     return value
 
 
+def check_launch_options(config):
+    # Existing guests can be inspected and stopped with their original profile.
+    for name in ('qemu_args', 'hardware_args', 'install_args'):
+        if any(v.lstrip('-').split('=')[0] in {'daemonize', 'monitor', 'mon', 'qmp', 'qmp-pretty'}
+               for v in config.get(name, ()) if v.startswith('-')):
+            raise ValueError(f'{name} must leave process and monitor management to the launcher')
+
+
 def load(path):
     path = Path(path).resolve()
     data = json.loads(path.read_text(encoding='utf-8'))

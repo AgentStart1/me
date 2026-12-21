@@ -39,7 +39,7 @@ def validate(config, report, save, cycles, timeout):
     item = next(entry for entry in entries() if entry['state_dir'] == config['state_dir'])
     phase, record = state(item)
     if phase != 'ready' or not owns_listeners(record['pid'], {config['qmp_port']}):
-        raise RuntimeError('Guest must be supervised and ready with its own QMP listener')
+        raise RuntimeError('Guest must be verified and ready with its own QMP listener')
 
     def unchanged():
         if identity(record['pid']) != record['identity']:

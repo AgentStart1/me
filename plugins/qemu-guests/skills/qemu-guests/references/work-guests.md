@@ -4,18 +4,18 @@
 
 ## 优先复用
 
-1. 从私有配置解析实际 `state_dir`，与注册信息核对。用 `scripts/guest-vm.py status <profile>` 查看监督状态、专用标记和测试租约，再核对磁盘、`installation.json`、`installed.json`、运行需求和实际进程。状态目录相同的改名配置仍指向同一台客户机。缺少验收回执时先调查未完成安装，不能当作空闲成品。
+1. 从私有配置解析实际 `state_dir`，与注册信息核对。用 `scripts/guest-vm.py status <profile>` 查看实时状态、专用标记和测试租约，再核对磁盘、`installation.json`、`installed.json`、运行需求和实际进程。状态目录相同的改名配置仍指向同一台客户机。缺少验收回执时先调查未完成安装，不能当作空闲成品。
 2. 检查 `dedicated.json`、`running.json`、`session.lock`、`test-environment.lock`、待处理停止请求以及磁盘和端口占用。专用标记由操作者放在私有状态目录，格式为 `{"scope":"example"}`，仅允许已有匹配的 `QEMU_GUEST_SCOPE` 使用。不要从标记推导授权、自行设置作用域或删除标记。没有专用标记的匹配环境默认共享。
-3. 已停机、兼容且无占用时用 `run` 启动。有效的 `session.lock` 保护现有监督会话，不得重复启动或接管。借用已就绪的共享客户机时，先排除其他任务及人工占用。测试入口须取得独占的 `test-environment.lock`，持锁核实原生身份和监听器后再执行测试。持有者退出时按下方步骤恢复。测试结束后保留原监督会话。
+3. 已停机、兼容且无占用时用 `run` 启动。`session.lock` 保护安装与启动。通过验收后命令自动返回，QEMU 独立运行。即使没有启动锁，也要核验 `running.json` 和实际进程。借用已就绪的共享客户机时先排除其他任务及人工占用。测试入口取得独占的 `test-environment.lock` 后再核实本轮 QEMU 身份、私有控制通道及 SSH 监听器。测试结束后保留原有虚拟机。
 4. 区分磁盘兼容性和本次测试需求。核对 OS、x86_64 架构、介质摘要、图形后端及既有初始化。Appium 桌面尺寸、随包运行时、依赖清单或客户机初始化脚本不兼容时说明差异，另选环境。测试参数、宿主准备、单次命令的环境变量、独立 Xvfb 尺寸和可补齐的运行包无需重装。按[测试执行](test-execution.md)复验实际能力，不改旧回执。
 
 ## 持锁进程退出后
 
-`status` 只读。`supervisor_owner` 和 `test_owner` 可能显示 `absent`、`active`、`owner-exited`、`cleanup-uncertain` 或 `unknown`。进程退出后操作系统自动释放文件锁，目录里的 `owner.json` 继续记录资源。保留 `session.guard`、`test-environment.guard` 和 `stop.guard`，同一类操作需要锁定同一个文件。
+`status` 只读查询 QEMU，暂停和恢复不会重新执行启动检查或安装。`launcher_owner` 和 `test_owner` 可能显示 `absent`、`active`、`owner-exited`、`cleanup-uncertain` 或 `unknown`。`ready` 且 `launcher_owner` 为 `absent` 是正常状态。进程退出后操作系统释放文件锁，遗留的 `owner.json` 用于核实工作。保留 `session.guard`、`test-environment.guard` 和 `stop.guard`，同一类操作需要锁定同一个文件。
 
-- 在原有授权范围内直接使用正常入口。`run`、`install` 和 `stop` 可核实已退出的监督会话，测试入口、停止操作和监督器收尾会检查遗留测试租约。无需定时清理或另起监控进程。操作不等待固定时长抢锁。
-- 自动回收要求记录属于本机和该状态目录，持有者及已登记的传输子进程均已退出。监督会话还要求本轮原生 QEMU 确认退出、端口空闲、停止请求属于同一会话，且无冲突测试。不会接管或强杀仍在运行的孤立进程。
-- 专用范围在运行中发生变更时，原监督器保留监督职责。只有当前范围的操作者可发布新的 `stop` 请求。监督器核对请求所属会话、发布者和范围后执行，范围再次变更时需由当前有权操作者重新请求。
+- 在原有授权范围内使用正常入口。`run`、`install` 和 `stop` 核实已退出的启动命令和 QEMU。测试入口和停机操作还会核查遗留测试租约。无需定时清理、后台重试或保留启动终端。
+- 自动回收要求记录属于本机和该状态目录，持有者及已登记的传输子进程均已退出。回收虚拟机记录时还须确认本轮 QEMU 已退出、端口空闲、没有冲突的测试和停机请求。启动中断留下的未验收实例不能借用。只有可核实的独立实例才允许显式停机，无法确认进程归属时保留现场。
+- `stop` 在当前专用范围内核实测试租约、原生身份和私有套接字对端，禁止新借用后发送 ACPI 关机请求。`stopping` 表示尚未确认退出，按需用 `status` 检查。需要同步确认退出并回收记录时使用 `stop --wait`，最长等待 60 秒。容器内的工作客户机应在原容器退出前完成回收。确认允许强制停机后才使用 `stop --force`，同样受身份、范围和测试租约约束。升级前启动的客户机保留原会话，正常停机后再次启动才使用新通道。
 - 只读预检中断可直接恢复。Ubuntu 运行包安装和原生测试另需[客户机完成证据](test-execution.md#中断后的完成核验)。脚本只核实上次工作，不代为续跑、重复安装或报告成功。
 - 旧版或损坏的记录、`cleanup-uncertain`、尚未确认的进程创建或远端写入、Appium 会话和 macOS 桌面操作均保留待查。检查本轮日志、原生身份、SSH 转发和相关服务，仍无法确认时说明缺少的证据，保留现场。此流程仅适用于工作客户机，Alpine 后端和受管构建锁各自独立。
 
@@ -27,7 +27,7 @@ Ubuntu 使用经过验证的 cloud-init 镜像。Windows 使用适合兼容介�
 
 新建普通 Ubuntu 原生测试机可省略整个 `appium` 对象，使用 SSH、Python 和项目入口。已有 Appium 客户机保留原配置，也可以运行原生测试。VirGL 桌面初始化仍使用原有图形方案。需要 Appium 时，在与目标操作系统和 CPU 架构匹配的指定准备环境中，通过 `scripts/build-appium-runtime.py` 准备 Appium。显式固定项目所需驱动版本（Windows 桌面示例：`--driver appium-desktop-driver@2.8.0`）。在配置 `appium` 对象中提供归档、校验和和唯一宿主机端口。通过 `scripts/connect-appium.py` 连接，首次核对 SSH 主机密钥指纹。Windows 使用持久自动登录测试账户及交互登录任务，让应用只在客户机桌面打开。应用产物暂存和后端连通性由项目自身测试工具安排。不得将项目路径、应用包、测试命令、凭据或特定项目 SDK 固化到本插件中。
 
-准备时通过 JSON `graphical` 布尔值选择桌面组件（Ubuntu XFCE/LightDM，或 Windows Server Desktop Experience，相对于 Core）。图形客户机设置不同且仅监听回环的 `qmp_port`，供面板只读捕获。无显示的 macOS 也需要私有 QMP 执行 Recovery 自动化。捕获支持缺失时先调查，不要仅为填充面板就修改运行中客户机。
+所有新启动的工作客户机通过本机私有 Unix 域套接字管理。准备时通过 JSON `graphical` 布尔值选择桌面组件（Ubuntu XFCE/LightDM，或 Windows Server Desktop Experience，相对于 Core）。图形客户机设置不同且仅监听回环的 `qmp_port`，供面板只读捕获。无显示的 macOS 也需要独立的回环 QMP 端口 执行 Recovery 自动化。捕获支持缺失时先调查，不要仅为填充面板就修改运行中客户机。
 
 安装 Appium 前验证运行时平台和 x64 架构。不根据宿主机系统推断，也不接受缺失元数据。旧版钩子记录无法证明脚本一致时，使用独立状态目录。具体边界见[初始化兼容性](../../../README.md#初始化兼容性)。
 

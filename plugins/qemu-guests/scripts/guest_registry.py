@@ -1,10 +1,14 @@
-"""Private per-guest discovery records shared by supervisors and read-only status."""
+"""Private per-guest discovery records shared by launchers and read-only status."""
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import json
 import os
 import re
+import time
 from pathlib import Path
 
+import guest_machine
 from guest_lease import SESSION, session_owner
 from process_identity import identity, write_record
 
@@ -61,7 +65,7 @@ def entries():
     return result
 
 
-def state(item):
+def state(item, *, deadline=None):
     home = Path(item['state_dir'])
     try:
         record_path = home / 'running.json'
@@ -69,7 +73,10 @@ def state(item):
             retained = ((home / 'session.lock').exists() or (home / 'test-environment.lock').exists()
                         or any(home.glob('stop-*.json')))
             return ('recovery-required' if retained else 'stopped'), None
-        record = json.loads(record_path.read_text())
+        record = guest_machine.read(home)
+        if 'version' in record:
+            return guest_machine.state(home, record, deadline=deadline)
+        # Older live guests still need their original supervisor until stopped.
         if (not record['identity'] or not re.fullmatch(r'[a-zA-Z0-9_-]+', record['token'])
                 or identity(record['pid']) != record['identity']):
             return 'recovery-required', None
@@ -84,8 +91,13 @@ def state(item):
 
 def snapshot():
     result = []
-    for item in entries():
-        phase, record = state(item)
+    items = entries()
+    # One shared QMP budget for the whole panel. A stalled monitor must not
+    # multiply the timeout by the number of registered work guests.
+    probe = partial(state, deadline=time.monotonic() + 2)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        states = list(pool.map(probe, items))
+    for item, (phase, record) in zip(items, states):
         result.append({key: item[key] for key in ('id', 'name', 'os', 'graphical', 'memory', 'cpus', 'ssh_port')} | {
             'state': phase, 'pid': record['pid'] if record else None,
             'appiumEndpoint': f'http://127.0.0.1:{item["appium_port"]}' if item.get('appium_port') else None,

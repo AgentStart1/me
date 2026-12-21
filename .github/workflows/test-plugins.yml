@@ -130,7 +130,7 @@ jobs:
       - run: uv run --script plugins/qemu-guests/tests/test-status.py
       - run: uv run --with playwright==1.62.0 playwright install --with-deps chromium
       - run: uv run --script plugins/qemu-guests/tests/test-status-panel.py
-      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86
+      - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils
       - name: Verify upstream gvproxy lifecycle
         run: |
           source plugins/qemu-guests/scripts/vm-utils.sh
@@ -141,8 +141,13 @@ jobs:
       - run: python plugins/qemu-guests/tests/test-port-ranges.py
       - run: python -m pip install -r plugins/qemu-guests/scripts/requirements-guests.txt
       - run: python3 plugins/qemu-guests/tests/test-work-guests.py
+      - name: Verify independent launch and on-demand control on two empty disks
+        env:
+          QEMU_TEST_ACCEL: tcg
+        run: python3 plugins/qemu-guests/tests/test-work-guests.py -k independent_native
       - run: python3 plugins/qemu-guests/tests/test-guest-reuse.py
       - run: python3 plugins/qemu-guests/tests/test-guest-recovery.py
+      - run: python3 plugins/qemu-guests/tests/test-guest-machine.py
       - run: python3 plugins/qemu-guests/tests/test-native-test.py
       - run: python3 plugins/qemu-guests/tests/test-whpx-runtime.py
       - run: python3 plugins/qemu-guests/tests/test-virgl-runtime.py
@@ -238,6 +243,7 @@ jobs:
       - run: python plugins/qemu-guests/tests/test-work-guests.py
       - run: python plugins/qemu-guests/tests/test-guest-reuse.py
       - run: python plugins/qemu-guests/tests/test-guest-recovery.py
+      - run: python plugins/qemu-guests/tests/test-guest-machine.py
       - run: python plugins/qemu-guests/tests/test-native-test.py
       - run: python plugins/qemu-guests/tests/test-whpx-runtime.py
       - run: python plugins/qemu-guests/tests/test-virgl-runtime.py

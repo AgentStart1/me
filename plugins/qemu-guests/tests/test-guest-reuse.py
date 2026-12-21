@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
@@ -102,7 +102,7 @@ class ReuseTests(unittest.TestCase):
         changed = {**self.config, 'ssh_port': 3333}
         with patch('subprocess.run', return_value=Mock(returncode=1)) as lookup, \
                 self.assertRaisesRegex(ValueError, 'SSH port'):
-            vm.supervise(changed, self.home, False)
+            vm.launch(changed, self.home, False)
         self.assertIn('[127.0.0.1]:3333', lookup.call_args.args[0])
         self.assertEqual(guest_registry.registered(self.home)['ssh_port'], self.config['ssh_port'])
 
@@ -217,7 +217,7 @@ class ReuseTests(unittest.TestCase):
     def test_dedicated_marker_follows_state_not_profile(self):
         (self.home / 'dedicated.json').write_text('{"scope":"designated"}')
         with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
-            vm.supervise({**self.config, 'name': 'renamed'}, self.home, False)
+            vm.launch({**self.config, 'name': 'renamed'}, self.home, False)
         self.assertFalse((self.home / 'session.lock').exists())
         with patch.dict(os.environ, {'QEMU_GUEST_SCOPE': 'designated'}):
             reuse.check_idle(self.home)
@@ -226,7 +226,7 @@ class ReuseTests(unittest.TestCase):
         with TestEnvironmentOwner(self.home):
             self.assertEqual(guest_registry.state(self.config)[0], 'recovery-required')
             with self.assertRaisesRegex(RuntimeError, 'lease'):
-                vm.supervise(self.config, self.home, False)
+                vm.launch(self.config, self.home, False)
             self.running()
             with self.assertRaises(FileExistsError):
                 vm.main(['stop', str(self.profile), '--force'])
@@ -240,94 +240,90 @@ class ReuseTests(unittest.TestCase):
                 return config
 
             with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
-                vm.supervise(config, self.home, False, dedicate)
+                vm.launch(config, self.home, False, dedicate)
             (self.home / 'dedicated.json').unlink()
             with ExitStack() as resources:
                 def borrow(config):
                     resources.enter_context(TestEnvironmentOwner(self.home))
                     return config
                 with self.assertRaisesRegex(RuntimeError, 'lease'):
-                    vm.supervise(config, self.home, False, borrow)
+                    vm.launch(config, self.home, False, borrow)
             unknown = self.home / 'running.json'
             def publish(config):
                 unknown.write_text('{}')
                 return config
             with self.assertRaisesRegex(RuntimeError, 'ownership'):
-                vm.supervise(config, self.home, False, publish)
+                vm.launch(config, self.home, False, publish)
             self.assertEqual(unknown.read_text(), '{}')
             self.assertFalse(guest_registry.entries())
 
     def test_final_launch_holds_the_test_guard_until_pid_publication(self):
-        child = self.supervised_child()
+        self.launch_child()
         write = vm.write_record
+        checked = []
 
         def publish(path, record):
-            if path.name == 'running.json' and record.get('phase') == 'booting':
+            if path.name == 'running.json':
                 with self.assertRaises(FileExistsError), TestEnvironmentOwner(self.home):
                     self.fail('Borrower entered the QEMU launch window')
+                checked.append(record['phase'])
             write(path, record)
 
-        vm.time.sleep.side_effect = lambda _: setattr(child, 'returncode', 0)
         with patch.object(vm, 'write_record', side_effect=publish):
-            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
+            vm.launch(guest_config.load(self.profile), self.home, False)
+        self.assertEqual(checked, ['booting', 'ready'])
         self.assertFalse((self.home / 'session.lock').exists())
+        vm.terminate.assert_not_called()
 
-    def test_scope_change_during_drain_keeps_supervision_until_authorized(self):
-        child = self.supervised_child()
+    def test_cancel_after_scope_change_keeps_guest_for_authorized_explicit_stop(self):
+        child = self.launch_child()
         dedicated = self.home / 'dedicated.json'
 
-        def tick(_):
-            if not dedicated.is_file():
-                dedicated.write_text('{"scope":"other"}')
-                raise vm.Cancelled(signal.SIGINT)
-            vm.terminate.assert_not_called()
-            self.assertTrue((self.home / 'session.lock').is_dir())
-            dedicated.unlink()
-
-        vm.time.sleep.side_effect = tick
-        with self.assertRaises(vm.Cancelled):
-            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
-        vm.terminate.assert_called_once()
-        self.assertFalse((self.home / 'session.lock').exists())
-
-    def test_authorized_stop_reaches_a_draining_supervisor_after_a_scope_change(self):
-        child = self.supervised_child()
-
-        def tick(_):
-            if vm.time.sleep.call_count == 1:
-                (self.home / 'dedicated.json').write_text('{"scope":"next"}')
-                raise vm.Cancelled(signal.SIGINT)
-            self.assertEqual(vm.time.sleep.call_count, 2, 'authorized stop was ignored')
-            vm.terminate.assert_not_called()
-            current = vm.read_record(self.home)
-            with patch.dict(os.environ, QEMU_GUEST_SCOPE='next'), \
-                    patch.object(vm, 'state', return_value=('ready', current)):
-                vm.main(['stop', str(self.profile), '--force'])
-
-        vm.time.sleep.side_effect = tick
-        with self.assertRaises(vm.Cancelled):
-            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
-        vm.terminate.assert_called_once()
-        child.stdin.write.assert_not_called()
-        self.assertFalse((self.home / 'session.lock').exists())
-
-    def test_supervisor_cancel_after_unanswered_acpi_still_stops_its_own_guest(self):
-        child = self.supervised_child()
-
-        def tick(_):
-            if vm.time.sleep.call_count == 1:
-                record = vm.read_record(self.home)
-                vm.write_record(self.home / ('stop-' + record['token'] + '.json'), {'force': False})
-                return
-            self.assertEqual(vm.time.sleep.call_count, 2, 'cancel was lost behind an ACPI request')
-            child.stdin.write.assert_called_once_with(b'system_powerdown\n')
+        def cancel(*_):
+            dedicated.write_text('{"scope":"next"}')
             raise vm.Cancelled(signal.SIGINT)
 
-        vm.time.sleep.side_effect = tick
-        with self.assertRaises(vm.Cancelled):
-            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
-        vm.terminate.assert_called_once()
-        child.stdin.write.assert_called_once()
+        with patch.object(vm, 'acceptance_passed', side_effect=cancel), self.assertRaises(vm.Cancelled):
+            vm.launch(guest_config.load(self.profile), self.home, False)
+        self.assertIsNone(child.poll())
+        vm.terminate.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
+            vm.main(['stop', str(self.profile), '--force'])
+        self.force.assert_not_called()
+        # An unrelated operator must not inherit authority from the old launch.
+        with patch.dict(os.environ, QEMU_GUEST_SCOPE='next'):
+            vm.main(['stop', str(self.profile), '--force'])
+        self.force.assert_called_once()
+        self.assertFalse((self.home / 'running.json').exists())
+
+    def test_direct_stop_during_acceptance_blocks_ready_and_returns_without_waiting(self):
+        child = self.launch_child()
+
+        def stopped(*_):
+            vm.main(['stop', str(self.profile)])
+            return True
+
+        with patch.object(vm, 'acceptance_passed', side_effect=stopped), self.assertRaises(RuntimeError):
+            vm.launch(guest_config.load(self.profile), self.home, False)
+        self.assertEqual(vm.read_record(self.home)['phase'], 'stopping')
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+        self.assertFalse((self.home / 'session.lock').exists())
+        self.assertFalse(list(self.home.glob('stop-*.json')))
+        self.assertIsNone(child.poll())
+        vm.terminate.assert_not_called()
+
+    def test_cancellation_after_ready_commit_never_terminates_the_guest(self):
+        self.launch_child()
+        release = vm.guest_session.release_launcher
+
+        def interrupt(home, record):
+            release(home, record)
+            raise vm.Cancelled(signal.SIGINT)
+
+        with patch.object(vm.guest_session, 'release_launcher', side_effect=interrupt), self.assertRaises(vm.Cancelled):
+            vm.launch(guest_config.load(self.profile), self.home, False)
+        self.assertEqual(guest_registry.state(self.config)[0], 'ready')
+        vm.terminate.assert_not_called()
         self.assertFalse((self.home / 'session.lock').exists())
 
     def test_status_and_start_fail_closed_on_unknown_ownership(self):
@@ -337,7 +333,7 @@ class ReuseTests(unittest.TestCase):
                 path.write_text(original)
                 self.assertEqual(guest_registry.state(self.config)[0], 'unknown')
                 with self.assertRaisesRegex(RuntimeError, 'ownership'):
-                    vm.supervise(self.config, self.home, False)
+                    vm.launch(self.config, self.home, False)
                 self.assertEqual(path.read_text(), original)
 
     def test_pending_stop_or_unverified_ssh_listener_blocks_tests(self):
@@ -359,7 +355,7 @@ class ReuseTests(unittest.TestCase):
             record = {**reuse.installation_record(self.config), key: value}
             self.installation.write_text(json.dumps(record))
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
-                vm.supervise({**self.config, 'name': 'new'}, self.home, False)
+                vm.launch({**self.config, 'name': 'new'}, self.home, False)
             self.assertEqual(guest_registry.entries()[0]['name'], 'original')
             self.assertEqual(json.loads(self.installation.read_text()), record)
 
@@ -434,7 +430,7 @@ class ReuseTests(unittest.TestCase):
         path = guest_registry.directory() / (key + '.json')
         path.write_text('{}')
         with self.assertRaisesRegex(ValueError, 'registry'):
-            vm.supervise(self.config, self.home, False)
+            vm.launch(self.config, self.home, False)
         self.assertEqual(path.read_text(), '{}')
 
     def test_missing_pid_file_does_not_override_an_active_listener(self):
@@ -444,18 +440,50 @@ class ReuseTests(unittest.TestCase):
             busy.listen()
             conflict = {**self.config, 'ssh_port': busy.getsockname()[1]}
             with self.assertRaisesRegex(RuntimeError, 'endpoint'):
-                vm.supervise(conflict, self.home, False)
+                vm.launch(conflict, self.home, False)
         self.assertEqual(guest_registry.entries(), [])
 
-    def supervised_child(self):
-        child = Mock(pid=1234, returncode=None)
+    def launch_child(self):
+        import guest_qmp
+        for module in (guest_qmp, vm):
+            local = patch.object(module, 'endpoint', lambda home, launch: home / '.qmp' / launch / 's')
+            local.start()
+            self.addCleanup(local.stop)
+        child = Mock(pid=999999999, returncode=None)
         child.poll.side_effect = lambda: child.returncode
+        native = identity(os.getpid())
         clock = Mock()
         clock.monotonic.side_effect = lambda: 1 + clock.sleep.call_count * 5
+        self.commands = []
+        self.active = True
+
+        def query(command):
+            self.commands.append(command)
+            if command == 'query-status':
+                return {'running': self.active}
+            self.assertEqual(command, 'system_powerdown')
+            return {}
+
+        def identify(pid):
+            if pid == child.pid:
+                return native if child.returncode is None else None
+            return identity(pid)
+
+        def kill(record):
+            self.assertEqual(record['pid'], child.pid)
+            child.returncode = 1
+
+        control = MagicMock()
+        control.return_value.__enter__.return_value.execute.side_effect = query
+        self.force = Mock(side_effect=kill)
+        import process_identity
         for target, name, value in [
-                (vm, 'check_endpoints', Mock()), (vm, 'identity', Mock(return_value='owned')),
-                (vm, 'owns_listeners', Mock(return_value=True)), (vm, 'terminate', Mock()),
-                (vm.subprocess, 'Popen', Mock(return_value=child)),
+                (vm, 'check_endpoints', Mock()), (vm, 'identity', identify),
+                (vm, 'owns_listeners', Mock(return_value=True)), (vm, 'terminate', Mock(side_effect=kill)),
+                (vm, 'private_home', Mock()), (vm, 'check_directory', Mock()),
+                (vm.guest_process, 'spawn', Mock(return_value=child)),
+                (vm.machine, 'identity', identify), (vm.guest_lease, 'identity', identify),
+                (vm.machine, 'control', control), (process_identity, 'terminate', self.force),
                 (vm.subprocess, 'run', Mock(return_value=Mock(returncode=0))),
                 (vm, 'time', clock)]:
             override = patch.object(target, name, value)
@@ -463,55 +491,201 @@ class ReuseTests(unittest.TestCase):
             self.addCleanup(override.stop)
         return child
 
-    def test_resume_preserves_acceptance_without_mutating_a_borrowed_guest(self):
-        config = guest_config.load(self.profile)
-        config['packages'] = ['xclip']
-        child = self.supervised_child()
-        qmp = Mock()
-        qmp.execute.side_effect = [{'running': True}, {'running': False}, {'running': True}]
-        phases = []
-        resources = ExitStack()
-        self.addCleanup(resources.close)
+    def test_acpi_handshake_failure_cannot_escalate_a_package_error_to_force(self):
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
+        child = self.launch_child()
+        monitor = vm.machine.control
+        with patch.object(vm.machine, 'control', side_effect=[monitor(), TimeoutError('busy')]), \
+                patch.object(vm, 'prepare_runtime', side_effect=RuntimeError('package failure')), \
+                self.assertRaisesRegex(RuntimeError, 'package failure'):
+            vm.launch(config, self.home, False)
+        self.assertIsNone(child.poll())
+        self.assertEqual(self.commands, ['query-status'])
+        vm.terminate.assert_not_called()
+        self.assertEqual(guest_registry.state(config)[0], 'recovery-required')
+        self.assertFalse((self.home / 'session.lock').exists())
+        vm.stop(config, self.home, True)
+        self.force.assert_called_once()
 
-        def tick(_):
-            phases.append(vm.read_record(self.home)['phase'])
-            if len(phases) == 1:
-                resources.enter_context(TestEnvironmentOwner(self.home))
-            if len(phases) >= 3:
-                child.returncode = 0
-
-        vm.time.sleep.side_effect = tick
-        with patch('guest_screen.Qmp', return_value=qmp), patch.object(vm, 'prepare_runtime', return_value=0) as prepare:
-            vm.supervise(config, self.home, False)
-        self.assertEqual(phases, ['ready', 'paused', 'ready'])
+    def test_retry_final_status_within_budget_never_replays_successful_work(self):
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
+        self.launch_child()
+        monitor = vm.machine.control
+        with patch.object(vm.machine, 'control', side_effect=[monitor(), TimeoutError(), monitor()]), \
+                patch.object(vm, 'prepare_runtime', return_value=0) as prepare, \
+                patch.object(vm, 'acceptance_passed', return_value=True) as accept:
+            vm.launch(config, self.home, False)
+        accept.assert_called_once()
         prepare.assert_called_once()
-        child.stdin.write.assert_not_called()
+        vm.time.sleep.assert_called_once()
+        vm.terminate.assert_not_called()
+        self.assertEqual(guest_registry.state(config)[0], 'ready')
 
-    def test_resume_publication_is_retried_after_one_write_failure(self):
-        child = self.supervised_child()
-        qmp = Mock()
-        qmp.execute.side_effect = [{'running': flag} for flag in (True, False, True, True)]
-        phases = []
-        write = vm.write_record
+    def test_legacy_order_during_startup_never_requests_force(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
 
-        def publish(path, record):
-            if record.get('phase') == 'ready' and len(phases) == 2:
-                raise PermissionError('resume receipt')
-            write(path, record)
+        def publish(*_):
+            record = vm.read_record(self.home)
+            self.assertNotIn('token', record)  # Old clients cannot discover a live supervisor.
+            vm.write_record(self.home / ('stop-' + record['session'] + '.json'), {'force': False})
+            return True
 
-        def tick(_):
-            phases.append(vm.read_record(self.home)['phase'])
-            if len(phases) == 4:
-                child.returncode = 0
+        with patch.object(vm, 'acceptance_passed', side_effect=publish), self.assertRaisesRegex(RuntimeError, 'stop'):
+            vm.launch(config, self.home, False)
+        vm.terminate.assert_not_called()
+        self.assertTrue(list(self.home.glob('stop-*.json')))
+        self.assertNotEqual(guest_registry.state(config)[0], 'ready')
 
-        vm.time.sleep.side_effect = tick
-        with patch('guest_screen.Qmp', return_value=qmp), patch.object(vm, 'write_record', side_effect=publish):
-            vm.supervise(guest_config.load(self.profile), self.home, False)
-        self.assertEqual(phases, ['ready', 'paused', 'paused', 'ready'])
+    def test_scope_change_during_socket_creation_prevents_launch(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
+
+        def change(_, **options):
+            if options.get('exclusive'):
+                (self.home / 'dedicated.json').write_text('{"scope":"next"}')
+
+        vm.private_home.side_effect = change
+        with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
+            vm.launch(config, self.home, False)
+        vm.guest_process.spawn.assert_not_called()
+        vm.subprocess.run.assert_not_called()
+
+    def test_scope_must_remain_valid_for_each_acceptance_probe(self):
+        self.launch_child()
+
+        def change(_):
+            (self.home / 'dedicated.json').write_text('{"scope":"next"}')
+
+        vm.time.sleep.side_effect = change
+        with patch.object(vm, 'acceptance_passed', return_value=False) as check, \
+                self.assertRaisesRegex(RuntimeError, 'Dedicated'):
+            vm.launch(guest_config.load(self.profile), self.home, False)
+        check.assert_called_once()
+        vm.terminate.assert_not_called()
+
+    def test_force_uses_one_peer_check_and_never_reports_unconfirmed_exit_as_acpi(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
+        vm.launch(config, self.home, False)
+        self.force.side_effect = None  # Simulate a delayed exit after the final signal.
+        vm.machine.control.reset_mock()
+        before = vm.read_record(self.home)
+        with self.assertRaisesRegex(RuntimeError, 'exit not confirmed'):
+            vm.stop(config, self.home, force=True)
+        vm.machine.control.assert_called_once_with(self.home, before, peer_only=True)
+        self.force.assert_called_once()
+        self.assertEqual(vm.read_record(self.home)['phase'], 'stopping')
+        self.assertNotIn('system_powerdown', self.commands)
+
+    def test_wait_reclaims_in_the_original_namespace_and_never_escalates(self):
+        config = guest_config.load(self.profile)
+        child = self.launch_child()
+        vm.launch(config, self.home, False)
+        vm.time.sleep.side_effect = lambda _: setattr(child, 'returncode', 0)
+        vm.main(['stop', str(self.profile), '--wait'])
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+        self.force.assert_not_called()
+        self.assertFalse((self.home / 'running.json').exists())
+        with patch.object(vm.guest_lease, 'location', return_value='new-namespace'):
+            self.assertEqual(guest_registry.state(config), ('stopped', None))
+
+    def test_old_profile_with_an_extra_monitor_can_still_stop_its_original_guest(self):
+        self.running()
+        self.profile.write_text(json.dumps(dict(self.config, qemu_args=['-qmp', 'stdio'])))
+        vm.main(['stop', str(self.profile)])
+        request = next(self.home.glob('stop-*.json'))
+        self.assertFalse(json.loads(request.read_text())['force'])
+        with self.assertRaisesRegex(ValueError, 'monitor'):
+            vm.main(['run', str(self.profile)])
+
+    def test_graceful_wait_timeout_never_escalates_or_removes_the_live_guest(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
+        vm.launch(config, self.home, False)
+        with self.assertRaisesRegex(RuntimeError, 'exit not confirmed'):
+            vm.main(['stop', str(self.profile), '--wait'])
+        self.force.assert_not_called()
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+        self.assertEqual(vm.read_record(self.home)['phase'], 'stopping')
+        self.assertFalse((self.home / 'test-environment.lock').exists())
+
+    def test_recovery_ocr_cannot_type_or_mark_an_installer_after_stop(self):
+        import macos_install
+        config = dict(self.config, os='macos')
+        child = self.launch_child()
+        record = vm.machine.launched(config, self.home, 'a' * 32, 'b' * 32, child.pid, vm.identity(child.pid))
+        vm.write_record(self.home / 'running.json', record)
+        driver = macos_install.RecoveryInstaller(config, self.home, record)
+        driver.phase = 'waiting-terminal'
+
+        def interrupt(_):
+            vm.stop(config, self.home, False)
+            return 'bash-3.2#'
+
+        with patch.object(macos_install, 'identity', vm.identity), \
+                patch.object(macos_install, 'owns_listeners', return_value=True), patch.object(macos_install, 'Qmp'), \
+                patch.object(driver, 'screen_text', side_effect=interrupt), patch.object(macos_install, 'press_keys') as keys, \
+                self.assertRaisesRegex(RuntimeError, 'ownership changed'):
+            driver.tick()
+        keys.assert_not_called()
+        self.assertFalse(driver.marker.exists())
+        self.assertEqual(vm.read_record(self.home)['phase'], 'stopping')
+
+    def test_installer_holds_the_guard_through_the_last_key(self):
+        import macos_install
+        config = dict(self.config, os='macos')
+        child = self.launch_child()
+        record = vm.machine.launched(config, self.home, 'a' * 32, 'b' * 32, child.pid, vm.identity(child.pid))
+        vm.write_record(self.home / 'running.json', record)
+        driver = macos_install.RecoveryInstaller(config, self.home, record)
+        driver.phase = 'waiting-terminal'
+        entered = []
+
+        def press(_, keys):
+            entered.append(keys)
+            if len(entered) == 1 or keys == ['ret']:
+                with self.assertRaises(FileExistsError):
+                    vm.stop(config, self.home, True)
+
+        with patch.object(macos_install, 'identity', vm.identity), \
+                patch.object(macos_install, 'owns_listeners', return_value=True), patch.object(macos_install, 'Qmp'), \
+                patch.object(driver, 'screen_text', return_value='bash-3.2#'), \
+                patch.object(macos_install, 'press_keys', side_effect=press):
+            driver.tick()
+        self.assertEqual(entered[-1], ['ret'])
+        self.force.assert_not_called()
+        self.assertEqual(vm.read_record(self.home), record)
+
+    def test_status_observes_pause_and_resume_without_replaying_startup_under_a_borrower(self):
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
+        self.launch_child()
+        with patch.object(vm, 'prepare_runtime', return_value=0) as prepare:
+            vm.launch(config, self.home, False)
+            before = (self.home / 'running.json').read_bytes()
+            with TestEnvironmentOwner(self.home) as owner, patch.object(reuse, 'owns_listeners', return_value=True):
+                reuse.reserve_guest(owner, config)
+                for self.active, phase in [(True, 'ready'), (False, 'paused'), (True, 'ready')]:
+                    self.assertEqual(guest_registry.state(config)[0], phase)
+                    self.assertEqual((self.home / 'running.json').read_bytes(), before)
+                with self.assertRaises(FileExistsError):
+                    vm.stop(config, self.home, True)
+            prepare.assert_called_once()
+        self.force.assert_not_called()
+
+    def test_transient_monitor_failure_never_publishes_or_borrows_stale_ready(self):
+        self.launch_child()
+        config = guest_config.load(self.profile)
+        vm.launch(config, self.home, False)
+        with patch.object(vm.machine, 'control', side_effect=TimeoutError('busy')):
+            self.assertEqual(guest_registry.state(config)[0], 'unknown')
+            with TestEnvironmentOwner(self.home) as owner, self.assertRaisesRegex(RuntimeError, 'ready'):
+                reuse.reserve_guest(owner, config)
+        self.assertEqual(guest_registry.state(config)[0], 'ready')
 
     def test_boot_reservation_contention_waits_without_an_apt_attempt(self):
-        child = self.supervised_child()
-        config = dict(guest_config.load(self.profile), qmp_port=None, packages=['xclip'])
+        self.launch_child()
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
         borrower = ExitStack()
         self.addCleanup(borrower.close)
 
@@ -521,71 +695,57 @@ class ReuseTests(unittest.TestCase):
             return Mock(returncode=0)
 
         def tick(_):
-            if vm.time.sleep.call_count == 1:
-                self.assertEqual(vm.read_record(self.home)['phase'], 'booting')
-                install.assert_not_called()
-                borrower.close()
-            else:
-                self.assertEqual(vm.read_record(self.home)['phase'], 'ready')
-                child.returncode = 0
+            self.assertEqual(vm.read_record(self.home)['phase'], 'booting')
+            install.assert_not_called()
+            borrower.close()
 
         vm.subprocess.run.side_effect = accept
         vm.time.sleep.side_effect = tick
         with patch.object(vm, 'ensure_packages') as install:
-            vm.supervise(config, self.home, False)
+            vm.launch(config, self.home, False)
         install.assert_called_once()
-        child.stdin.write.assert_not_called()
+        self.assertEqual(vm.read_record(self.home)['phase'], 'ready')
 
-    def test_supervisor_cancel_waits_for_an_active_borrower_to_finish(self):
-        child = self.supervised_child()
+    def test_cancel_during_boot_does_not_wait_for_or_terminate_an_active_borrower(self):
+        self.launch_child()
         borrower = ExitStack()
         self.addCleanup(borrower.close)
 
-        def tick(_):
-            if vm.time.sleep.call_count == 1:
-                borrower.enter_context(TestEnvironmentOwner(self.home))
-                raise vm.Cancelled(signal.SIGINT)
-            vm.terminate.assert_not_called()
-            self.assertEqual(vm.read_record(self.home)['phase'], 'ready')
-            self.assertTrue((self.home / 'session.lock/draining').exists())
-            borrower.close()
-            with TestEnvironmentOwner() as newcomer, self.assertRaisesRegex(RuntimeError, 'draining'):
-                reuse.reserve_guest(newcomer, config)
+        def cancel(*_):
+            borrower.enter_context(TestEnvironmentOwner(self.home))
+            raise vm.Cancelled(signal.SIGINT)
 
-        vm.time.sleep.side_effect = tick
-        config = dict(guest_config.load(self.profile), qmp_port=None)
-        with self.assertRaises(vm.Cancelled):
-            vm.supervise(config, self.home, False)
-        vm.terminate.assert_called_once()
-        self.assertFalse((self.home / 'test-environment.lock').exists())
-        self.assertFalse((self.home / 'session.lock').exists())
-
-    def test_supervisor_retains_uncertain_apt_without_retry_or_powerdown(self):
         config = guest_config.load(self.profile)
-        config.update(packages=['xclip'], qmp_port=None, timeout=15)
-        child = self.supervised_child()
+        with patch.object(vm, 'acceptance_passed', side_effect=cancel), self.assertRaises(vm.Cancelled):
+            vm.launch(config, self.home, False)
+        vm.terminate.assert_not_called()
+        self.assertTrue((self.home / 'test-environment.lock').exists())
+        self.assertNotEqual(guest_registry.state(config)[0], 'ready')
+        with self.assertRaises(FileExistsError):
+            vm.stop(config, self.home, True)
+        borrower.close()
+        vm.stop(config, self.home, True)
+        self.force.assert_called_once()
+
+    def test_startup_retains_uncertain_apt_without_retry_or_powerdown(self):
+        config = dict(guest_config.load(self.profile), packages=['xclip'], timeout=15)
+        self.launch_child()
         transport = Mock(target='guest')
         transport.ssh.return_value = ['ssh']
         transport.run.side_effect = [b'amd64', b'', b'Inst xclip (1)', subprocess.TimeoutExpired('apt', 300)]
-        def tick(_):
-            self.assertEqual(vm.read_record(self.home)['phase'], 'runtime-uncertain')
-            if vm.time.sleep.call_count == 1:
-                raise vm.Cancelled(signal.SIGINT)
-            if vm.time.sleep.call_count == 2:
-                child.returncode = 0
-        vm.time.sleep.side_effect = tick
         with patch.object(vm, 'GuestTransport', return_value=transport), self.assertRaises(subprocess.TimeoutExpired):
-            vm.supervise(config, self.home, False)
+            vm.launch(config, self.home, False)
         self.assertEqual(transport.run.call_count, 4)
         transport.close.assert_called_once()
-        child.stdin.write.assert_not_called()
+        self.assertNotIn('system_powerdown', self.commands)
         vm.terminate.assert_not_called()
-        self.assertEqual(guest_registry.state(self.config)[0], 'recovery-required')
+        self.assertEqual(guest_registry.state(self.config)[0], 'runtime-uncertain')
         self.assertTrue((self.home / 'test-environment.lock').is_dir())
+        self.assertFalse((self.home / 'session.lock').exists())
 
     def test_recovery_status_write_failure_does_not_authorize_shutdown(self):
-        config = dict(guest_config.load(self.profile), qmp_port=None, packages=['xclip'])
-        child = self.supervised_child()
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
+        self.launch_child()
         write = vm.write_record
 
         def publish(path, record):
@@ -599,96 +759,77 @@ class ReuseTests(unittest.TestCase):
                 owner.cancellation.request(signal.SIGTERM)
                 owner.checkpoint()
 
-        def tick(_):
-            self.assertTrue((self.home / 'test-environment.lock').exists())
-            child.returncode = 0
-
-        vm.time.sleep.side_effect = tick
         diagnostics = Mock()
         diagnostics.write.side_effect = BrokenPipeError()
         with patch.object(vm, 'write_record', side_effect=publish), patch.object(sys, 'stderr', diagnostics), \
                 patch.object(vm, 'ensure_packages', side_effect=interrupt), self.assertRaises(vm.Cancelled) as caught:
-            vm.supervise(config, self.home, False)
+            vm.launch(config, self.home, False)
         self.assertEqual(caught.exception.status, 128 + signal.SIGINT)
-        vm.time.sleep.assert_called_once()
+        self.assertTrue((self.home / 'test-environment.lock').exists())
+        self.assertNotIn('system_powerdown', self.commands)
         vm.terminate.assert_not_called()
-        child.stdin.write.assert_not_called()
 
     def test_repeated_signals_during_recovery_preserve_original_cancellation(self):
-        config = dict(guest_config.load(self.profile), qmp_port=None, packages=['xclip'])
-        child = self.supervised_child()
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
+        self.launch_child()
+        write = vm.write_record
 
         def interrupt(transport, packages, owner):
             with owner.guest_mutation():
                 signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
                 owner.checkpoint()
 
-        def tick(_):
-            self.assertEqual(vm.read_record(self.home)['phase'], 'runtime-uncertain')
-            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-            child.returncode = 0
+        def publish(path, record):
+            if record.get('phase') == 'runtime-uncertain':
+                signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            write(path, record)
 
         def cancel(number, frame):
             raise vm.Cancelled(number)
 
-        vm.time.sleep.side_effect = tick
         self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, cancel))
-        with patch.object(vm, 'ensure_packages', side_effect=interrupt), self.assertRaises(vm.Cancelled) as caught:
-            vm.supervise(config, self.home, False)
+        with patch.object(vm, 'ensure_packages', side_effect=interrupt), patch.object(vm, 'write_record', side_effect=publish), \
+                self.assertRaises(vm.Cancelled) as caught:
+            vm.launch(config, self.home, False)
         self.assertEqual(caught.exception.status, 130)
         vm.terminate.assert_not_called()
         self.assertFalse((self.home / 'session.lock').exists())
         self.assertTrue((self.home / 'test-environment.lock').exists())
 
     def test_retained_runtime_only_stops_after_recovery_and_explicit_request(self):
-        config = dict(guest_config.load(self.profile), qmp_port=None, packages=['xclip'])
-        child = self.supervised_child()
-        child.stdin.write.side_effect = lambda data: setattr(child, 'returncode', 0)
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
+        self.launch_child()
         lock = self.home / 'test-environment.lock'
 
         def lost_reply(transport, packages, owner):
             with owner.guest_mutation():
                 raise RuntimeError('lost reply')
 
-        def tick(_):
-            if child.poll() is not None:
-                return
-            self.assertLessEqual(vm.time.sleep.call_count, 2)
-            child.stdin.write.assert_not_called()
-            if vm.time.sleep.call_count == 1:
-                self.assertEqual(json.loads((lock / 'owner.json').read_text())['phase'], 'cleanup-uncertain')
-                # Simulate verified out-of-band recovery in the fixture.
-                (lock / 'owner.json').unlink()
-                lock.rmdir()
-            elif vm.time.sleep.call_count == 2:
-                current = vm.read_record(self.home)
-                vm.write_record(self.home / ('stop-' + current['token'] + '.json'), {'force': False})
-
-        vm.time.sleep.side_effect = tick
         with patch.object(vm, 'ensure_packages', side_effect=lost_reply), self.assertRaisesRegex(RuntimeError, 'lost reply'):
-            vm.supervise(config, self.home, False)
-        child.stdin.write.assert_called_once_with(b'system_powerdown\n')
+            vm.launch(config, self.home, False)
+        self.assertEqual(json.loads((lock / 'owner.json').read_text())['phase'], 'cleanup-uncertain')
+        with self.assertRaises(FileExistsError):
+            vm.stop(config, self.home, True)
+        self.force.assert_not_called()
+        # Simulate verified out-of-band recovery in the fixture.
+        (lock / 'owner.json').unlink()
+        lock.rmdir()
+        vm.stop(config, self.home, False)
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
         vm.terminate.assert_not_called()
         reuse.check_idle(self.home)
 
     def test_failed_package_check_requests_shutdown_once_without_marking_ready(self):
-        config = guest_config.load(self.profile)
-        config['packages'] = ['xclip']
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
         receipt = self.home / 'installed.json'
         original = receipt.read_bytes()
-        child = self.supervised_child()
-        config['qmp_port'] = None
-
-        def powerdown(data):
-            self.assertEqual(data, b'system_powerdown\n')
-            child.returncode = 0
-        child.stdin.write.side_effect = powerdown
+        self.launch_child()
         with patch.object(vm, 'prepare_runtime', side_effect=RuntimeError('first failure')) as prepare, \
                 patch.object(vm, 'write_record', wraps=vm.write_record) as write, \
                 self.assertRaisesRegex(RuntimeError, 'first failure'):
-            vm.supervise(config, self.home, False)
+            vm.launch(config, self.home, False)
         prepare.assert_called_once()
-        child.stdin.write.assert_called_once()
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
         vm.terminate.assert_not_called()
         self.assertNotIn('ready', [call.args[1].get('phase') for call in write.call_args_list])
         self.assertEqual(receipt.read_bytes(), original)

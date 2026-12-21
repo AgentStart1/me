@@ -128,7 +128,7 @@ def run(action, config, plan, force_repair=False, owner=None):
             return
         try:
             final_record = guest_reuse.ready_record(config)
-            if any(final_record[key] != record[key] for key in ('pid', 'identity', 'token')):
+            if final_record != record:
                 raise RuntimeError('Guest process changed during desktop qualification')
             receipt = {'phase': 'prepared' if action == 'prepare' else 'ready', 'plan_sha256': plan.digest,
                        'build': build, 'guest_identity': record['identity'], **result}

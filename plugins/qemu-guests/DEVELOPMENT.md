@@ -112,13 +112,15 @@ Windows Docker CLI 代理通过虚拟机 Go 测试与原生构建，并构建 Li
 
 ## 并发工作虚拟机控制器
 
-`guest_config.py` 独立于 Alpine shell profile 验证 JSON profile。`guest_seed.py` 使用 pycdlib 从 `templates/guests/` 渲染私有无人值守介质。`guest-vm.py` 以状态目录租约监督前台原生 QEMU 进程，信号延迟处理覆盖进程创建与记录发布。停止请求携带会话 token；清理失败保留归属证据。工作虚拟机不获取 Alpine 后端预留。
+`guest_config.py` 独立于 Alpine shell profile 验证 JSON profile。`guest_seed.py` 使用 pycdlib 从 `templates/guests/` 渲染私有无人值守介质。`guest-vm.py` 只负责准备、启动和验收。`guest_process.py` 将标准输入重定向到空设备，日志直接写文件。Linux 新建会话，Windows 脱离控制台并检查宿主作业是否允许独立运行。遇到要求子进程随作业结束且禁止脱离的 Windows 作业时拒绝启动。工作虚拟机不获取 Alpine 后端预留。
 
-工作客户机的互斥和恢复证据由 `guest_lease.py` 分开管理。Windows 使用 `msvcrt.locking`，Linux 使用 `flock`。持锁期间保持同一文件句柄，按监督锁、测试锁、停止发布锁的顺序取得需要的锁。监督锁和测试锁竞争时立即返回。监督器收尾等停止请求写完再移除进程记录。用同目录重命名发布完整租约和提交释放，记录变更使用原子替换。释放后残留的元数据清理失败单独提示。新的副作用必须先写入工作类型，未提供完成核验的类型默认保留。`guest_session.py` 为每次启动和安装冷启动生成独立标识，防止旧 PID 记录覆盖新进程的创建窗口。`guest_recovery.py` 只检查当前受监督客户机，不执行恢复性写入。恢复探针和测试共用传输子进程登记，读操作响应取消。
+`guest_lease.py` 分开管理互斥与持久恢复证据。Windows 使用 `msvcrt.locking`，Linux 使用 `flock`。需要多个锁时按启动锁、测试锁、停机锁的顺序取得。`guest_session.py` 为每次启动和安装冷启动生成独立标识，将进程创建和记录发布置于信号延迟处理范围。验收成功后，启动端在测试锁内将 `running.json` 原子切换至 `ready`，再释放启动租约。此后取消或输出失败不会回滚客户机。停机操作同样在测试锁内关闭借用，先发布 `stopping` 再发送操作。旧版停止请求只交给原有监督进程处理。
 
-`tests/test-guest-recovery.py` 通过独立进程直接退出、并发重试和模拟 SSH 验证按需恢复。Linux 还在临时目录运行实际 shell 条件，检查安装命令的成功标记和原生服务的完成证据。`QEMU_TEST_ACCEL` 显式启用的 `tests/test-work-guests.py` 另用两台临时空盘虚拟机验证独立停机、监督器异常退出和回收，使用前确认测试端口空闲。
+`guest_machine.py` 核实本机、状态目录、原生 PID、可执行路径和启动时间。`guest_qmp.py` 使用每次启动独有的本地 Unix 域套接字，在发送数据前通过 Linux `SO_PEERCRED` 或 Windows `SIO_AF_UNIX_GETPEERPID` 核对已连接的对端。查询实时状态不会改写验收结果。进程确认退出后才可清理本轮套接字。新增测试副作用须先登记工作类型，未提供完成核验的类型默认保留。`guest_recovery.py` 在同一已验收实例上执行只读核验，探针和测试共用传输子进程登记，读操作响应取消。 面板最多并行查询八台工作客户机，一次刷新共用两秒的 QMP 预算，超时实例显示 `unknown`。`stop --wait` 在原宿主命名空间等待退出并回收记录，超时不会升级为强制停机。
 
-监听检查绑定受监督的 `Popen` 子进程。Linux 正常退出期间可能在前次 `poll()` 与 `/proc/PID/fd` 扫描之间失去描述符访问权限；只有重新 `poll()` 确认该子进程已结束，才将扫描异常解释为未就绪，让主循环按真实退出码处理。活进程的访问错误仍向上传播，不据此猜测退出或放宽归属核验。`tests/test-work-guests.py` 覆盖退出竞态和活进程权限错误。
+`tests/test-guest-recovery.py` 通过独立进程直接退出、并发重试和模拟 SSH 验证按需恢复。Linux 还在临时目录运行实际 shell 条件，检查安装命令的成功标记和原生服务的完成证据。确认 32230 和 32231 两个测试端口空闲后，可显式设置 `QEMU_TEST_ACCEL` 运行 `tests/test-work-guests.py -k independent_native`。该夹具创建两台临时空盘虚拟机，验证启动命令退出后仍可独立查询、暂停、恢复和停机，以及异常退出后的按需回收。它使用模拟验收，不验证客户机操作系统。Linux CI 单独指定 TCG，本地 Windows 可指定 WHPX。
+
+监听检查绑定启动阶段的 `Popen` 子进程。Linux 正常退出期间可能在前次 `poll()` 与 `/proc/PID/fd` 扫描之间失去描述符访问权限；只有重新 `poll()` 确认该子进程已结束，才将扫描异常解释为未就绪，让主循环按真实退出码处理。活进程的访问错误仍向上传播，不据此猜测退出或放宽归属核验。`tests/test-work-guests.py` 覆盖退出竞态和活进程权限错误。
 
 安装 `scripts/requirements-guests.txt`，再运行 `python tests/test-work-guests.py`。套件检查 Ubuntu／Windows 介质生成、拒绝校验和不符、转发、不完整磁盘保留及重复会话互斥。安装原生 QEMU 后，可并发运行两个暂停的 QEMU 实例，验证独立停止和清理。该进程冒烟中的受控验收不能证明操作系统安装成功。实际 OS 和 Docker／Testcontainers 验收需要相应镜像、后端、目标代理和适配器配置。
 
@@ -126,7 +128,7 @@ Windows Docker CLI 代理通过虚拟机 Go 测试与原生构建，并构建 Li
 
 ## 图形虚拟机与 macOS 安装
 
-`guest_registry.py` 为每个规范化状态目录保存一个原子公开描述符。状态检查同时验证 QEMU 与 supervisor 原生身份和匹配 token。`guest_screen.py` 只解析已注册 ID，在有界 PNG 捕获前检查 QMP 监听器归属，成功或失败都删除私有临时文件。`ScreenHost` 独立于渲染管理选择、轮询、可见性和迟到结果拒绝。面板不提供远程 HTTP／VNC 服务器或输入工具。
+`guest_registry.py` 为每个规范化状态目录保存一个原子公开描述符。状态检查按需核实 QEMU 身份和私有控制通道，旧版实例仍需核实原监督进程。`guest_screen.py` 只解析已注册 ID，在有界 PNG 捕获前检查 QMP 监听器归属，成功或失败都删除私有临时文件。`ScreenHost` 独立于渲染管理选择、轮询、可见性和迟到结果拒绝。面板不提供远程 HTTP／VNC 服务器或输入工具。
 
 运行 `python tests/test-guest-panel.py`、`npm test --prefix ui`、`npm run build --prefix ui` 和已有状态协议／浏览器套件。原生测试执行实际暂停 QEMU 的屏幕捕获与清理，浏览器测试检查虚拟机行、无头屏幕入口抑制和帧轮询。`tests/validate-work-guests.py --profile /path/ubuntu.json --profile /path/windows.json --report /private/report.json` 是按需真实验收：要求独立虚拟机已就绪，并发构建虚拟机本地 Docker context，验证回环 API 与已发布 HTTP，捕获图形屏幕，只移除自己标记的容器和镜像。所有虚拟机共享同一守护进程，因此发布端口须不同。
 
@@ -178,7 +180,7 @@ Windows 11 build 26200 配合 QEMU 11.0.1／WHPX，并发运行三个独立工�
 python tests/validate-whpx-reboots.py --profile C:/private/windows.json --report C:/private/reboots.json
 ```
 
-它检查受监督原生身份和 QMP 监听器，比较三次 `shutdown /r` 请求前后的 Windows 启动时间，拒绝暂停或替换的 QEMU，每次重启后确认四逻辑处理器，并在同一轮期限内等待虚拟机 Appium 验收。仅 SSH 可用不能证明交互式 Appium 已启动；失败轮次不重启。报告放在仓库外。并发构建和发布端口验收另行运行 `validate-work-guests.py`。
+它检查本轮 QEMU 原生身份和 QMP 监听器，比较三次 `shutdown /r` 请求前后的 Windows 启动时间，拒绝暂停或替换的 QEMU，每次重启后确认四逻辑处理器，并在同一轮期限内等待虚拟机 Appium 验收。仅 SSH 可用不能证明交互式 Appium 已启动；失败轮次不重启。报告放在仓库外。并发构建和发布端口验收另行运行 `validate-work-guests.py`。
 
 真实状态面板验证要求至少两个图形和一个无头虚拟机就绪，再运行：
 
@@ -320,7 +322,7 @@ Shell 归属使用调用者生成的令牌和预先安装、校验令牌的清�
 
 relay 用 IDLE、REQUESTING 和 UNKNOWN 建模创建。只有可解析的成功响应且 session ID 为非空字符串时，才发布会话归属。分发后的传输／解析失败进入 UNKNOWN；分发中断保持 REQUESTING。关闭这两种未解决状态时，先于本地输入清理抛出 CleanupUncertain，因此即使 HTTP handler 已将原错误转换为 502，环境管理者仍保留租约。不要从客户端断开推断远端已回滚，也不要枚举／删除任意上游会话。
 
-运行时预检在创建磁盘前，将 platform 和 arch 与所选虚拟机 OS 及支持的 x64 target 比较。没有项目要求时也适用；准备流程在主机 hook 前检查基础配置。新安装／准备拒绝缺少 arch 的旧运行时归档。已有 run 路径保留已记录配置，不重新验证旧归档；用模拟 supervisor 和不变的磁盘／记录／归档字节测试，绝不能为此重启真实虚拟机。夹具必须是带 target 元数据的真实运行时 ZIP，不是任意字节。
+运行时预检在创建磁盘前，将 platform 和 arch 与所选虚拟机 OS 及支持的 x64 target 比较。没有项目要求时也适用；准备流程在主机 hook 前检查基础配置。新安装／准备拒绝缺少 arch 的旧运行时归档。已有 run 路径保留已记录配置，不重新验证旧归档；用模拟启动命令 和不变的磁盘／记录／归档字节测试，绝不能为此重启真实虚拟机。夹具必须是带 target 元数据的真实运行时 ZIP，不是任意字节。
 
 虚拟机 hook 的 fingerprint v2 追加结构化、有序的原脚本标识和逐文件 SHA-256 列表，排除解析后的主机检出路径。没有虚拟机 hook 时，指纹继续是 requirements 文件 SHA-256，以保留兼容。绝不重写已有虚拟机存储指纹来绕过重新初始化。
 
@@ -393,7 +395,7 @@ EFI 准备将每个已验证驱动文件只捕获一次，放入不可变 `Drive
 Sequoia loginwindow 在普通安装完成前单独检查 `/var/db/.AppleSetupTermsOfService` cookie。一次诊断 macOS 15.8.1 启动在 `startosinstall --agreetolicense` 后仍保留该 cookie；即使账户、`.AppleSetupDone` 和自动登录配置有效，日志仍报告 `Setup launch
 reason: terms and conditions`。清除 cookie 并重启后，桌面和认证 SSH 恢复。bootstrap 现会在最终重启前清除，与 [Setup Manager 部署发现](https://github.com/jamf/Setup-Manager/discussions/96)一致。该诊断修复本身不能证明干净无人值守安装。包 postinstall 仅在明确安装到当前运行目标时重新启用 first boot，允许升级包刷新已审查现有账户的配置，不改变密码。
 
-`macos_desktop_plan.py` 在修改虚拟机前捕获私有 manifest、凭据和 setup 脚本字节。固定校验和的归档通过 SCP 流式传输；执行提供的 setup 脚本前检查虚拟机校验和。要求已有固定 SSH host key，以及已验证的 supervisor／QEMU／监听器身份。`macos_native.py` 管理具体 W3C 会话和新建 Finder 窗口；`macos_permissions.py` 选择无歧义、可见的 System Settings 控件，验证每次转换。`macos_console.py` 提供物理 QMP 输入，仅识别显式系统授权对话框以输入凭据。布局、OS build、签名身份未知或按键字符不支持时失败。
+`macos_desktop_plan.py` 在修改虚拟机前捕获私有 manifest、凭据和 setup 脚本字节。固定校验和的归档通过 SCP 流式传输；执行提供的 setup 脚本前检查虚拟机校验和。要求已有固定 SSH host key，以及已验证的 QEMU、控制通道和监听器身份。`macos_native.py` 管理具体 W3C 会话和新建 Finder 窗口；`macos_permissions.py` 选择无歧义、可见的 System Settings 控件，验证每次转换。`macos_console.py` 提供物理 QMP 输入，仅识别显式系统授权对话框以输入凭据。布局、OS build、签名身份未知或按键字符不支持时失败。
 
 首次启动与桌面准备将测试账户 ByHost 屏保 idle time 设为零。仅 `pmset displaysleep 0` 无法阻止克隆测试桌面进入锁屏，即使 SSH 和 Appium 仍 ready。验收在创建任何原生客户端前检查 `IOConsoleLocked` 和匹配的 on-console 会话。克隆 lock cookie 使 loginwindow 在自动登录后仍恢复锁屏（`kLWLockFromCookieFile`）；只配置 idle time 无法清除已有状态。协调流程验证匹配 on-console 账户，以及 secure-input PID 的精确系统 loginwindow 可执行文件，找到已知账户标签旁唯一可见 `Enter Password` 字段，聚焦后重新检查目标，再通过 QMP 仅提交一次凭据。冷登录转换最多等两分钟；已验收四 vCPU 虚拟机超过旧 30 秒等待，随后无需再次提交密码便报告已解锁。原生验收前必须有真实 IORegistry 解锁状态。状态未知／歧义或 secure-input 进程未审查时，在输入前失败。验证绝不执行认证，不改变密码策略或系统管理的 lock cookie。保留早先失败测试的不确定归属。
 

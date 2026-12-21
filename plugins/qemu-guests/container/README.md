@@ -1,6 +1,6 @@
 # 普通 Linux 容器中的 QEMU Docker
 
-镜像还包含 pycdlib，用于创建并发工作客户机的无人值守介质，以及 Tesseract，用于 macOS Recovery 交接。使用插件 README 的工作客户机 JSON 配置和监督器。各工作客户机 `state_dir` 放在持久存储上，在同一容器内分配不同宿主 SSH 端口。已有 Alpine 卷和存储覆盖值不变，让后端磁盘在插件重命名后继续保留。
+镜像还包含 pycdlib，用于创建并发工作客户机的无人值守介质，以及 Tesseract，用于 macOS Recovery 交接。使用插件 README 的工作客户机 JSON 配置和按需管理命令。在保持运行的容器内执行启动、查询和停机，容器退出会终止其中的 QEMU。各工作客户机 `state_dir` 放在持久存储上，在同一容器内分配不同宿主 SSH 端口。已有 Alpine 卷和存储覆盖值不变，让后端磁盘在插件重命名后继续保留。
 
 从插件根目录构建：
 
@@ -58,7 +58,9 @@ docker exec qemu-dev bash /opt/qemu-guests/scripts/run-test-env.sh -- <test comm
 
 包装器使用客户机 Docker，并保持 Ryuk 启用。默认指标模式为 `auto`：Linux 不运行 Windows PowerShell 收集器，不生成其摘要或更新报告。虚拟机磁盘缓存、Testcontainers 网络和状态面板独立于该收集器工作。
 
-停止外层容器前先停止虚拟机：
+重建或停止外层容器前，在原容器内逐台对本次有权停止的工作客户机执行 `python3 /opt/qemu-guests/scripts/guest-vm.py stop <profile> --wait`。确认退出和回收完成后再停止外层容器。若已发送普通 `stop`，退出后在原容器再执行一次 `stop` 回收记录。容器的 PID 命名空间变化后，新实例不能替旧实例确认进程已退出。存在其他任务、测试租约、旧版监督会话或未确认的退出时保留容器并先核实。
+
+独立 Alpine 后端仍使用以下命令。
 
 ```bash
 docker exec qemu-dev bash /opt/qemu-guests/scripts/stop-vm.sh

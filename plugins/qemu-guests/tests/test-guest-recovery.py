@@ -343,7 +343,6 @@ except FileExistsError:
         request = self.home / ('stop-' + owner['token'] + '.json')
         write_record(request, dict(force=True, scope=None, publisher='f' * 32))
         (self.home / 'dedicated.json').write_text('{"scope":"next"}')
-        self.assertIsNone(guest_session.stop_order(self.home, owner['token']))
         with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
             self.recover()
         with patch.dict(os.environ, QEMU_GUEST_SCOPE='next'):
@@ -535,24 +534,23 @@ vm.main(['stop', 'fixture'])
         root.rmdir()
         self.assertTrue(check('native-cleanup'))
 
-    def test_stop_order_is_bound_to_the_scope_and_cannot_retire_an_unrelated_lease(self):
-        token = self.ready['token']
+    def test_pending_order_cannot_grant_authority_or_retire_an_unrelated_lease(self):
         previous = self.abandoned()
         marker = self.home / 'dedicated.json'
         marker.write_text('{"scope":"next"}')
-        request = self.home / f'stop-{token}.json'
+        request = self.home / ('stop-' + self.ready['token'] + '.json')
         with patch.dict(os.environ, QEMU_GUEST_SCOPE='next'):
             scope = lease.scope_id(self.home, issuing=True)
-        write_record(request, dict(force=True, scope=scope, publisher='d' * 32))
-        self.assertIsNone(guest_session.stop_order(self.home, token))
+            for publisher in ('d' * 32, previous['token']):
+                write_record(request, dict(force=True, scope=scope, publisher=publisher))
+                with self.assertRaisesRegex(RuntimeError, 'stop request'):
+                    self.recover()
+                self.assertEqual(lease.read(self.test), previous)
+            marker.write_text('{"scope":"another"}')
+            with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
+                self.recover()
         self.assertEqual(lease.read(self.test), previous)
-        write_record(request, dict(force=True, scope=scope, publisher=previous['token']))
-        marker.write_text('{"scope":"another"}')
-        self.assertIsNone(guest_session.stop_order(self.home, token))
-        self.assertEqual(lease.read(self.test), previous)
-        marker.write_text('{"scope":"next"}')
-        self.assertIs(guest_session.stop_order(self.home, token), True)
-        self.assertFalse(self.test.exists())
+        self.assertTrue(request.exists())
 
     def test_apt_requires_verified_session_success_and_actual_inventory(self):
         self.abandoned(f"owner.bind_guest('{self.ready['token']}', 'tester')\n"

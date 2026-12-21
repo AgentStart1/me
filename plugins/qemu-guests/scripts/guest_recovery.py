@@ -7,6 +7,7 @@ import tempfile
 
 from guest_desktop import validate
 from guest_lease import TEST
+from guest_machine import session_id
 from guest_packages import installed_packages
 from test_guest_transport import GuestTransport
 
@@ -55,7 +56,7 @@ def _probe(config, token, command):
 
 
 def verified_completion(config, record, ready_record):
-    """Only accept a positive result on the same verified, still supervised VM."""
+    """Only accept a positive result on the same verified, still running VM."""
     work = record['work']
     kind = work.get('kind')
     keys = {'kind', 'session', 'user'}
@@ -66,7 +67,7 @@ def verified_completion(config, record, ready_record):
         return False
     try:
         session = ready_record(config)
-        if session['token'] != work['session']:
+        if session_id(session) != work['session']:
             return False
         if kind != 'apt':
             if _probe(config, record['token'], _native_check(record['token'], kind)) != b'done':

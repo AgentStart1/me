@@ -237,11 +237,11 @@ class DesktopProvisioningTests(unittest.TestCase):
         profile.write_text(json.dumps({**self.config, 'state_dir': str(state), 'ssh_port': 2240, 'qmp_port': 2241,
             'base_image': 'base.img', 'appium': {'runtime_archive': str(runtime), 'host_port': 24730, 'sha256': '0' * 64}}))
         with patch('whpx_runtime.prepare', side_effect=lambda config: config), \
-                patch.object(module, 'supervise') as supervise, \
+                patch.object(module, 'launch') as launch, \
                 patch.object(module.signal, 'signal'), \
                 patch.object(module, 'verify_inputs') as validate_install:
             module.main(['run', str(profile), '--requirements', str(self.requirements)])
-        self.assertFalse(supervise.call_args.args[2])
+        self.assertFalse(launch.call_args.args[2])
         validate_install.assert_not_called()
         self.assertEqual((recorded.read_bytes(), disk.read_bytes(), runtime.read_bytes()), before)
 

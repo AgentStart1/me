@@ -1,4 +1,4 @@
-"""Checks shared by the work VM supervisor and the test entry points."""
+"""Checks shared by the work VM launcher and the test entry points."""
 import json
 from pathlib import Path
 import re
@@ -7,6 +7,7 @@ import subprocess
 
 from guest_desktop import validate
 from guest_lease import check_scope
+from guest_machine import session_id
 from guest_registry import registered, state
 from guest_recovery import verified_completion
 from process_identity import owns_listeners
@@ -154,15 +155,15 @@ def reserve_guest(owner, config):
     owner.checkpoint()
     # The active borrower still needs ready_record() for report collection.
     if (home / 'session.lock/draining').exists():
-        raise RuntimeError('Guest supervisor is draining; refusing a new test')
+        raise RuntimeError('Legacy guest is draining; refusing a new test')
     record = ready_record(config)
-    if isinstance(record, dict) and 'token' in record:
-        owner.bind_guest(record['token'], config.get('ssh_user'))
+    if isinstance(record, dict) and session_id(record):
+        owner.bind_guest(session_id(record), config.get('ssh_user'))
     return record
 
 
 def ready_record(config):
-    """Recheck the registered, supervised listener while holding the test lease."""
+    """Recheck the registered guest and its listeners while holding the test lease."""
     home = Path(config['state_dir'])
     check_scope(home)
     item = registered(home)
@@ -172,6 +173,7 @@ def ready_record(config):
         # Desktop recovery also sends console input through QMP.
         ports.add(config['qmp_port'])
     if (phase != 'ready' or item['os'] != config['os'] or item['ssh_port'] != config['ssh_port']
+            or record.get('ssh_port', item['ssh_port']) != item['ssh_port']
             or item['graphical'] != config['graphical']
             or (config['os'] == 'macos' and item.get('qmp_port') != config['qmp_port'])
             or any(home.glob('stop-*.json'))

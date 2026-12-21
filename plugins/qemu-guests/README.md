@@ -8,7 +8,7 @@ skill 在内部选择、协调所需环境，优先复用合适的已有配置�
 
 本插件在 Linux 容器和 Windows 上并发运行 QEMU 工作虚拟机，同时保留一个持久 Alpine Linux Docker 后端。工作客户机拥有独立磁盘和无人值守安装介质，宿主测试运行器经 SSH 连接。Ubuntu 支持直接执行项目原生测试，按需选择 Appium。Alpine 后端独立为宿主机 Docker、Testcontainers 提供服务。
 
-普通 Linux 宿主机上的纯 Docker 流程直接使用 Docker。安装了 QEMU 和 Python 的 Linux 宿主机也可运行工作客户机监督器。
+普通 Linux 宿主机上的纯 Docker 流程直接使用 Docker。安装了 QEMU 和 Python 的 Linux 宿主机也可直接管理工作客户机。
 
 ## 使用项目的独立性
 
@@ -51,15 +51,15 @@ python scripts/whpx_runtime.py
 
 公开报告与这些症状相符：[QEMU #2042](https://gitlab.com/qemu-project/qemu/-/issues/2042)描述四 vCPU WHPX 重启失败，[#2402](https://gitlab.com/qemu-project/qemu/-/issues/2402)描述 Windows/UEFI 重启挂起。[qemu-virgl-whpx 项目](https://github.com/Tsuki-Bakery/qemu-virgl-whpx#Windows-guests)提供 Windows 启动示例，但也将重启失败列为限制。[dockur/windows](https://github.com/dockur/windows) 等 Linux KVM 配置可参考安装方式，不能作为 WHPX 重启修复证据。
 
-仅旧系统运行时配置可通过 `install_reboots: 4` 显式允许 Windows 安装期间最多四次冷启动。QEMU 退出而不内部重置；验收前干净退出后，监督器以同一磁盘、seed 和加速器再次启动，优先磁盘而非安装介质。崩溃、停止请求、预算耗尽或原就绪截止时间到达会结束此流程。验收检查 bootstrap 和 Appium 就绪。受管运行时直接支持热重启，拒绝此选项。
+旧系统运行时可通过 `install_reboots: 4` 显式允许 Windows 安装期间最多四次冷启动。验收前 QEMU 正常退出时，启动命令使用同一磁盘、seed 和加速器再次启动，优先从磁盘引导。崩溃、停机、预算耗尽或原就绪截止时间到达会结束此流程。验收检查 bootstrap 和 Appium 就绪。受管运行时直接支持热重启，拒绝此选项。
 
-每台工作虚拟机有独立 `state_dir`、qcow2 磁盘、监督租约和宿主 SSH 端口，可同时运行多台。分配不同宿主 SSH 端口，并与 Alpine 宿主转发不重叠。工作客户机不要求 Alpine，也不接收 Docker 代理、后端凭据或容器端口隧道。
+每台工作虚拟机有独立 `state_dir`、qcow2 磁盘、独立控制通道和宿主 SSH 端口，可同时运行多台。分配不同宿主 SSH 端口，并与 Alpine 宿主转发不重叠。工作客户机不要求 Alpine，也不接收 Docker 代理、后端凭据或容器端口隧道。
 
 ### Ubuntu 原生测试
 
-优先复用已初始化的兼容客户机。查看 `python scripts/guest-vm.py status <guest.json>`，按[复用规则](skills/qemu-guests/references/work-guests.md#优先复用)核实专用范围、进程、注册信息和租约。空闲时用 `python scripts/guest-vm.py run <guest.json>` 启动，保持监督终端打开。已有环境保留原配置。新建普通 Ubuntu 原生测试机可从 `profiles/ubuntu.json` 省略整个 `appium` 对象，VirGL 初始化仍要求已准备的 Appium 桌面。
+优先复用已初始化的兼容客户机。查看 `python scripts/guest-vm.py status <guest.json>`，按[复用规则](skills/qemu-guests/references/work-guests.md#优先复用)核实专用范围、进程、注册信息和租约。空闲时用 `python scripts/guest-vm.py run <guest.json>` 启动。验收通过后命令退出，QEMU 独立运行，原终端可以关闭。已有环境保留原配置。新建普通 Ubuntu 原生测试机可从 `profiles/ubuntu.json` 省略整个 `appium` 对象，VirGL 初始化仍要求已准备的 Appium 桌面。
 
-在另一终端运行已构建的测试程序。下面使用[冒烟夹具](DEVELOPMENT.md#ubuntu-原生桌面冒烟夹具)示范。宿主需 Python 3.11+、SSH 与 SCP，客户机需运行中的 systemd 用户会话。已在 Ubuntu 24.04 amd64 验证。先核对对应的运行包，输出目录必须是私有父目录下的新路径。
+确认客户机就绪后运行已构建的测试程序。下面使用[冒烟夹具](DEVELOPMENT.md#ubuntu-原生桌面冒烟夹具)示范。宿主需 Python 3.11+、SSH 与 SCP，客户机需运行中的 systemd 用户会话。已在 Ubuntu 24.04 amd64 验证。先核对对应的运行包，输出目录必须是私有父目录下的新路径。
 
 ```bash
 python scripts/run-native-test.py /private/guest.json \
@@ -109,7 +109,7 @@ Linux 操作者将 `TEST_ENV_LINUX_RUNTIME` 指向私有 JSON，含绝对 POSIX 
 
 Ubuntu seed 只携带小型 cloud-init 文本，从只读 seed 介质解包离线载荷。运行包以发行版二进制安装。初始化创建隔离 Xvfb/Openbox 桌面、D-Bus/AT-SPI 会话、临时解锁原生密钥环和 Appium 服务；LightDM 自动登录也支持人工控制台。状态面板投射控制台帧缓冲，与隔离测试显示分开。Windows 使用持久自动登录账户，设置 100% DPI，在所选加速器下热重启，通过宿主构建程序集设置显示模式，在交互会话启动 Appium。不在客户机编译显示工具。
 
-新受管客户机先验证 SSH 转发监听器归监督 QEMU 所有，再将 SSH 主机密钥固定在状态目录 `known_hosts`。后续传输和 Appium 连接使用该固定值。就绪轮询 cloud-init 状态不使用 `--wait`，遗弃 SSH 探测不能留下占内存的 cloud-init 等待者。Java、运行时检查及真实项目 E2E 与 Appium 服务就绪分别判断。
+新受管客户机先验证 SSH 转发监听器属于本轮 QEMU，再将 SSH 主机密钥固定在状态目录 `known_hosts`。后续传输和 Appium 连接使用该固定值。就绪轮询 cloud-init 状态不使用 `--wait`，遗弃 SSH 探测不能留下占内存的 cloud-init 等待者。Java、运行时检查及真实项目 E2E 与 Appium 服务就绪分别判断。
 
 这样初始化的 Linux 客户机自动提供已有 `/usr/bin/java` 和随包原生 classpath 元数据。`TEST_ENV_LINUX_RUNTIME` 仍可作为已有准备或自定义环境的私有覆盖。统一宿主入口在测试前，将初始化指纹与项目需求核对。
 
@@ -177,18 +177,18 @@ SSH 传输即使某个停止失败，也尝试停止每条自有隧道，随后�
    python scripts/guest-vm.py install /path/to/ubuntu.json
    ```
 
-   安装无人值守、前台受监督。`Guest ready` 表示已通过配置的就绪检查。默认检查认证 SSH、首次 Ubuntu cloud-init 和适用的 Appium 服务。原生 Ubuntu 检查架构与 Python。监督器在客户机整个生命周期持续运行。另一客户机在另一个终端启动。日志位于 `state_dir`。
-6. 从另一终端查看或停止单台虚拟机，之后通过 `run` 重启：
+   `install` 和 `run` 在前台完成启动、必要的安装重启和验收。默认检查认证 SSH、首次 Ubuntu cloud-init 和适用的 Appium 服务。原生 Ubuntu 检查架构与 Python。出现 `Guest ready` 后命令释放启动锁并返回，日志位于 `state_dir`。无需保留终端、后台任务或监督会话。
+6. 按需查看或停止单台虚拟机，确认退出后可通过 `run` 重启。
 
    ```bash
    python scripts/guest-vm.py status /path/to/ubuntu.json
-   python scripts/guest-vm.py stop /path/to/ubuntu.json
+   python scripts/guest-vm.py stop /path/to/ubuntu.json --wait
    python scripts/guest-vm.py run /path/to/ubuntu.json
    ```
 
-   停止请求 ACPI 关机，监督终端报告完成。`stop --force` 只终止该会话已验证原生 QEMU，仍受测试租约约束。Ctrl+C 取消监督器时，等待借用方释放租约后再强制停止自有 QEMU。如果启动时安装结果不明，监督器会保留客户机并报告 `runtime-uncertain`，先按[运行包恢复步骤](skills/qemu-guests/references/test-execution.md#运行包与修复)检查，再显式请求停机。
+   `stop` 会禁止新借用并通过私有 QMP 通道发送 ACPI 关机请求。用 `status` 确认是否已停机，或加 `--wait` 在当前命令中等待退出并回收本轮记录。等待上限 60 秒，超时返回失败，保留记录。客户机仍处于 `stopping` 时，核实可强制停机再使用 `stop --force`。两者都要核对专用范围、本轮 QEMU 身份和测试租约。启动阶段出现 `runtime-uncertain` 时会保留虚拟机和测试租约，先按[运行包恢复步骤](skills/qemu-guests/references/test-execution.md#运行包与修复)检查，再显式停机。
 
-   监督器意外退出后先查 `status`。`supervisor_owner` 和 `test_owner` 单独报告持有者状态。`owner-exited` 表示原进程已退出，仍须核对它留下的工作。正常执行已获授权的 `run` 或 `stop` 即可触发恢复。仍在运行的孤立 QEMU 不会被接管或终止。请保留 `session.guard`、`test-environment.guard` 和 `stop.guard`，文件存在本身不代表有人持锁。
+   `status` 只读查询当前 QEMU 的实际状态。`launcher_owner` 为 `absent` 且 `phase` 为 `ready` 是正常运行状态。`launcher_owner` 或 `test_owner` 为 `owner-exited` 时，下一次已授权操作会核实遗留工作。启动进程意外退出且虚拟机尚未验收时，禁止借用。核实本轮控制通道和原生身份后可显式停机。保留 `session.guard`、`test-environment.guard` 和 `stop.guard`，文件存在本身不代表有人持锁。升级时已运行的旧客户机继续由原会话管理，下一次正常启动自动切换。
 
 从独立终端连接宿主测试与客户机服务。隧道、macOS 桌面准备和测试运行器都要求客户机就绪、专用范围匹配且无待处理的停止请求。隧道独占测试租约，先结束客户端会话，再用 Ctrl+C 关闭隧道并释放租约。
 
@@ -211,7 +211,7 @@ seed 含生成的客户机账户凭据和 SSH 授权。包括 Windows 在内，�
 
 ### 图形系统与实时屏幕
 
-`graphical` 设置为 JSON 布尔值。Ubuntu 默认 `false`，Windows、macOS 默认 `true`。图形客户机需要唯一宿主 `qmp_port`，与 SSH、后端和其他客户机端口分开。QMP 仅绑定 `127.0.0.1`。面板不暴露 monitor，也不接受键盘、鼠标输入。
+所有工作客户机通过本机私有 Unix 域套接字管理。Windows 和 Linux 都要求 QEMU 支持该通道。默认套接字放在 `state_dir/.qmp`，路径过长时使用 `~/.qemu-guests/qmp`。无桌面 Ubuntu 无需增加端口。`graphical` 设置为 JSON 布尔值，Ubuntu 默认 `false`，Windows 和 macOS 默认 `true`。图形客户机和 macOS 另设唯一的 `qmp_port`，只绑定 `127.0.0.1`，与 SSH、后端及其他客户机端口分开。面板仅提供截图。
 
 ```json
 "graphical": true,
@@ -331,7 +331,7 @@ uv run scripts/prepare-macos-gpu-boot.py --opencore C:/private/OpenCore.raw --ou
 
 - `seed_dir` 包含平铺自动化文件。工具添加带 Appium 运行时及 systemd、launchd 或 Windows bootstrap 的 `payload.zip`。自定义自动化必须安装载荷、配置客户机访问并运行 bootstrap。其他 OS 家族提供自己的 bootstrap。
 - `hardware_args` 可替换默认磁盘和网卡参数，占位符为 `{disk}`、`{state}`、`{ssh_port}`。提供回环 SSH 转发，保留用户网络网关或相应调整 bootstrap。默认 x86-64 IDE/e1000。
-- `qemu_args` 每次启动均生效，包括加速和固件。受管 Windows 与随包 Ubuntu 示例显式选择 WHPX；Linux 用系统运行时及显式 KVM。自定义系统运行时必须指定加速器，不假定 QEMU 默认硬件加速。自动加速探测仍只属于后端。monitor、stdin 和生命周期归监督器管理。
+- `qemu_args` 每次启动均生效，包括加速和固件。受管 Windows 与随包 Ubuntu 示例显式选择 WHPX；Linux 用系统运行时及显式 KVM。自定义系统运行时必须指定加速器，不假定 QEMU 默认硬件加速。自动加速探测仍只属于后端。启动命令管理进程、标准输入和 QMP。自定义参数不得注入 `-daemonize`、`-monitor`、`-mon`、`-qmp` 或 `-qmp-pretty`。
 - `install_args` 首次验收前生效，支持 `{state}`、`{seed}`。必须启动可无人值守使用 seed 的自动化。通用介质用 IDE CD-ROM 挂载，适配器须提供兼容控制器。
 - `acceptance` 是可选宿主参数数组，无隐式 Shell 展开，支持 `{state}`、`{ssh_port}`；自定义客户机必须提供。仅在安装、访问和所需 Appium、测试服务可用后返回零。探测可重复、只读，限时 15 秒。不能用成功的空操作作为安装验收。
 - `timeout` 限制就绪秒数，默认 3600。失败保留安装磁盘和 seed。OS 或介质变化要求新状态目录。创建磁盘前检查 `media_sha256`。

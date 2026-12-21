@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Supervised, concurrent work VMs; the Alpine Docker backend is independent."""
+"""Launch and manage independent work VMs on demand."""
 import argparse
 from contextlib import contextmanager
+from enum import Enum, auto
 import json
 import os
 from pathlib import Path
@@ -12,8 +13,12 @@ import sys
 import time
 import uuid
 
-from guest_config import load, verify_inputs
+from guest_config import check_launch_options, load, verify_inputs
 import guest_lease
+import guest_machine as machine
+from guest_machine import read as read_record
+import guest_process
+from guest_qmp import check_directory, endpoint, remove_endpoint
 import guest_session
 from guest_seed import prepare_seed
 from guest_registry import register, state
@@ -27,13 +32,6 @@ from process_identity import identity, owns_listeners, terminate, write_record
 from resource_ownership import Cancelled, defer_cancellation, signals
 
 
-def read_record(home):
-    try:
-        return json.loads((home / 'running.json').read_text())
-    except FileNotFoundError:
-        return None
-
-
 def alive(record):
     return identity(record['pid']) == record['identity']
 
@@ -45,7 +43,8 @@ def process_environment(config):
     return None
 
 
-def arguments(config, home, installing, first_boot=True):
+def arguments(config, home, installing, first_boot=True, launch=None):
+    check_launch_options(config)
     disk = str(home / 'disk.qcow2').replace(',', ',,')
     port = config['ssh_port']
     hardware = config['hardware_args'] or [
@@ -54,10 +53,12 @@ def arguments(config, home, installing, first_boot=True):
         '-device', 'e1000,netdev=worknet']
     hardware = [v.replace('{state}', str(home)).replace('{disk}', disk).replace('{ssh_port}', str(port))
                 for v in hardware]
+    channel = endpoint(home, launch or '0' * 32)  # A plan never creates a socket.
     command = [config.get('qemu', 'qemu-system-x86_64'), '-name', config['name'],
                '-m', str(config['memory']), '-smp', str(config['cpus']),
                *hardware, '-display', 'none',
-               '-serial', 'file:' + str(home / 'console.log'), '-monitor', 'stdio',
+               '-serial', 'file:' + str(home / 'console.log'), '-monitor', 'none',
+               '-qmp', 'unix:' + str(channel).replace(',', ',,') + ',server=on,wait=off',
                *config['qemu_args']]
     if config['graphical'] or config['os'] == 'macos':
         command += ['-qmp', f'tcp:127.0.0.1:{config["qmp_port"]},server=on,wait=off']
@@ -144,13 +145,14 @@ def reserve_if_idle(owner, home, verify=None):
     return True
 
 
-def prepare_runtime(config, home, packages, owner):
+def prepare_runtime(config, home, packages, owner, record):
     """Return zero on success or one for contention before any SSH work."""
     if not (home / 'known_hosts').is_file():
         raise RuntimeError('Cannot prepare runtime without a pinned SSH host key')
     with owner:
         if not reserve_if_idle(owner, home) or any(home.glob('stop-*.json')):
             return 1
+        machine.require_current(home, record)
         transport = GuestTransport(config, home / 'session')
         owner.own_transport(transport)
         ensure_packages(transport, packages, owner)
@@ -158,7 +160,7 @@ def prepare_runtime(config, home, packages, owner):
 
 
 @contextmanager
-def finish_supervision():
+def finish_startup():
     """Complete teardown without letting a later signal replace an accepted cancellation."""
     original = sys.exc_info()[1]
     try:
@@ -173,56 +175,7 @@ def recovery_notice(message):
     try:
         print(message, file=sys.stderr, flush=True)
     except (OSError, ValueError):
-        pass  # A closed diagnostic pipe must not abandon a live guest.
-
-
-def drain_guest(home, record, child, runtime_owner, config, stopping):
-    """Serialize supervisor cancellation with borrowers, including remote writes.
-
-    A retained startup lease also needs explicit stop after recovery.
-    Ownership, not successful status publication, decides this.
-    """
-    request = home / ('stop-' + record['token'] + '.json')
-    recovery = runtime_owner is not None and runtime_owner.lease_retained
-    if recovery:
-        try:
-            write_record(home / 'running.json', {**record, 'phase': 'runtime-uncertain'})
-        except OSError:
-            recovery_notice('Cannot publish recovery status. Guest is still supervised.')
-        recovery_notice('Runtime lease retained. Verify APT and dpkg before stopping the guest.')
-    elif record['phase'] in {'ready', 'paused'}:
-        # Close admission before waiting. Do not invalidate the running
-        # identity needed for a current borrower's final verified cleanup.
-        (home / 'session.lock/draining').touch()
-    next_probe = 0
-    while child.poll() is None:
-        try:
-            # A local cancellation can still stop this supervisor's own guest
-            # after an unanswered ACPI request, but only with current authority.
-            if not recovery:
-                with TestEnvironmentOwner() as owner:
-                    verify = None
-                    if time.monotonic() >= next_probe:
-                        verify = completion_check(config)
-                        next_probe = time.monotonic() + 5
-                    if reserve_if_idle(owner, home, verify):
-                        terminate(record)
-                        child.wait(timeout=15)
-                        return
-            if request.exists():
-                force = guest_session.stop_order(home, record['token'])
-                if force:
-                    terminate(record)
-                    child.wait(timeout=15)
-                    return
-                if force is False and not stopping:
-                    child.stdin.write(b'system_powerdown\n')
-                    child.stdin.flush()
-                    stopping = True
-            time.sleep(.2)
-        except Cancelled:
-            # A repeated cancellation is not evidence of dpkg completion.
-            continue
+        pass  # A closed diagnostic pipe must not invalidate the handoff.
 
 
 def initialize(config, home):
@@ -247,12 +200,14 @@ def initialize(config, home):
     write_record(home / 'installation.json', installation_record(config))
 
 
-def private_home(home):
+def private_home(home, *, exclusive=False):
     """Restrict a newly created state directory before staging private seed files."""
     home.parent.mkdir(parents=True, exist_ok=True)
     try:
         home.mkdir(mode=0o700)
     except FileExistsError:
+        if exclusive:
+            raise
         return  # Existing state belongs to its operator; never rewrite its ACL.
     if os.name == 'nt':
         try:
@@ -269,8 +224,9 @@ def private_home(home):
             raise
 
 
-def supervise(config, home, installing, prepare=None):
-    """Hold a per-VM lease for the entire foreground session; never adopt a process."""
+def launch(config, home, installing, prepare=None):
+    """Hold the launch guard only through preparation, acceptance and handoff."""
+    check_launch_options(config)
     with defer_cancellation():
         private_home(home)
     with guest_lease.guard(home / guest_lease.SESSION):
@@ -278,181 +234,290 @@ def supervise(config, home, installing, prepare=None):
             guest_session.recover(config, home)
         if prepare:
             config = prepare(config)
-            # Runtime preparation may take minutes. New scopes, stop requests
-            # and ownership records are authoritative before any VM mutation.
+            # Building a runtime can take minutes. Recheck all admission evidence.
             with defer_cancellation():
                 guest_session.recover(config, home)
-        _supervise(config, home, installing)
+        Startup(config, home).run(installing)
 
 
-def _supervise(config, home, installing):
-    child = None
-    record = None
-    token = uuid.uuid4().hex
-    acquired = False
-    runtime_owner = None
-    stopping = False
-    try:
-        with defer_cancellation():
-            guest_lease.create(home / guest_lease.SESSION, token)
-            acquired = True
-        check_registration(config, home)
-        check_endpoints(config)
-        packages = ()
-        if installing:
-            guest_session.initializing(home, token)
-            initialize(config, home)
-        else:
-            check_installation(config, home)
-            if ((home / 'installed.json').exists() and not config['acceptance']
-                    and not (home / 'known_hosts').is_file()):
-                raise ValueError('Missing pinned host key for installed guest; inspect before reconnecting')
-            packages = runtime_checks(config, home)
-        # Interrupted installations keep their seed attached when resumed.
-        boot_install = not (home / 'installed.json').exists()
-        with open(home / 'qemu.log', 'ab') as qemu_log:
-            with guest_session.launch_slot(home, token) as launch:
-                register(config, home)
-                child = subprocess.Popen(arguments(config, home, boot_install, first_boot=installing), stdin=subprocess.PIPE,
-                                         stdout=qemu_log, stderr=qemu_log, env=process_environment(config),
-                                         start_new_session=os.name != 'nt',
-                                         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
-                native = identity(child.pid)
-                if native is None:
-                    raise RuntimeError('QEMU exited during launch; see qemu.log')
-                record = {'pid': child.pid, 'identity': native, 'token': token, 'launch': launch, 'phase': 'booting'}
-                write_record(home / 'running.json', record)
-            deadline = time.monotonic() + config['timeout']
-            macos_driver = None
-            if config['os'] == 'macos' and boot_install:
-                from macos_install import RecoveryInstaller
-                macos_driver = RecoveryInstaller(config, home, record)
-            next_probe = 0
-            next_machine_probe = 0
-            accepted = False
-            runtime_failure = None
-            reboot_count = 0
-            while True:
-                request_path = home / ('stop-' + token + '.json')
-                exited = child.poll() is not None
-                if exited:
-                    stopping = stopping or request_path.exists()
-                    if (not stopping and not accepted and child.returncode == 0 and boot_install
-                            and record['phase'] == 'booting'
-                            and reboot_count < config.get('install_reboots', 0)
-                            and time.monotonic() < deadline):
-                        # Explicit installer-only cold boot budget avoids WHPX
-                        # reset failures. Never retry crashes or boot installer
-                        # media ahead of the retained disk after the first boot.
-                        child.stdin.close()
-                        with guest_session.launch_slot(home, token, record) as launch:
-                            if launch is None:
-                                stopping = True
-                                break
-                            child = subprocess.Popen(arguments(config, home, True, first_boot=False), stdin=subprocess.PIPE,
-                                stdout=qemu_log, stderr=qemu_log, env=process_environment(config),
-                                start_new_session=os.name != 'nt',
-                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
-                            record = {**record, 'pid': child.pid, 'identity': identity(child.pid), 'launch': launch}
-                            if record['identity'] is None:
-                                raise RuntimeError('QEMU exited during installer cold boot')
-                            write_record(home / 'running.json', record)
-                        reboot_count += 1
-                        next_probe = 0
-                        print(f'Installer cold boot {reboot_count}; disk retained and acceleration unchanged.', flush=True)
-                        continue
-                    break
-                if request_path.exists():
-                    force = guest_session.stop_order(home, token)
-                    if force is None:
-                        time.sleep(.2)
-                        continue
-                    if force:
-                        stopping = True
-                        terminate(record)
-                        child.wait(timeout=15)
-                        break
-                    if not stopping:
-                        child.stdin.write(b'system_powerdown\n')
-                        child.stdin.flush()
-                        stopping = True
-                        record = {**record, 'phase': 'stopping'}
-                        write_record(home / 'running.json', record)
-                        print('ACPI shutdown requested; use stop --force if the guest cannot shut down.', flush=True)
-                if not stopping and not accepted and time.monotonic() > deadline:
-                    raise RuntimeError('Guest readiness timed out; installation is retained for run/resume')
-                if (not stopping and config.get('qmp_port') and time.monotonic() >= next_machine_probe
-                        and child_owns_listeners(child, {config['qmp_port']})):
-                    from guest_screen import Qmp
-                    try:
-                        client = Qmp(config['qmp_port'])
-                        try:
-                            machine = client.execute('query-status')
-                        finally:
-                            client.close()
-                        # QMP pause is orthogonal to acceptance. Never replay
-                        # startup mutations under a borrower after resume.
-                        phase = ('ready' if accepted else 'booting') if machine['running'] else 'paused'
-                        if phase != record['phase']:
-                            candidate = {**record, 'phase': phase}
-                            write_record(home / 'running.json', candidate)
-                            record = candidate
-                    except (OSError, ValueError, RuntimeError):
-                        pass  # A transient QMP failure does not establish a new VM state.
-                    next_machine_probe = time.monotonic() + 3
-                if not stopping and record['phase'] == 'booting':
-                    if macos_driver is not None:
-                        macos_driver.tick()
-                    if time.monotonic() >= next_probe and child_owns_listeners(child, {config['ssh_port']}):
-                        passed = acceptance_passed(config, home)
-                        next_probe = time.monotonic() + 3
-                        if not passed or child.poll() is not None or not alive(record) or request_path.exists():
+class StartupCleanup(Enum):
+    ROLLBACK = auto()
+    PRESERVE = auto()
+    HANDED_OFF = auto()
+
+
+class Startup:
+    """The launcher can roll back its child only until the ready record commits."""
+
+    def __init__(self, config, home):
+        self.config = config
+        self.home = home
+        self.token = uuid.uuid4().hex
+        self.child = self.record = self.runtime_owner = None
+        self.pending_launch = None
+        self.cleanup = StartupCleanup.ROLLBACK
+
+    def run(self, installing):
+        acquired = False
+        try:
+            with defer_cancellation():
+                guest_lease.create(self.home / guest_lease.SESSION, self.token)
+                acquired = True
+            check_registration(self.config, self.home)
+            check_endpoints(self.config)
+            packages = ()
+            if installing:
+                guest_session.initializing(self.home, self.token)
+                initialize(self.config, self.home)
+            else:
+                check_installation(self.config, self.home)
+                if ((self.home / 'installed.json').exists() and not self.config['acceptance']
+                        and not (self.home / 'known_hosts').is_file()):
+                    raise ValueError('Missing pinned host key for installed guest. Inspect before reconnecting')
+                packages = runtime_checks(self.config, self.home)
+            self.boot_install = not (self.home / 'installed.json').exists()
+            self.boot(first_boot=installing)
+            self.wait_for_acceptance(packages)
+        finally:
+            if acquired and self.cleanup != StartupCleanup.HANDED_OFF:
+                with finish_startup():
+                    self.rollback()
+
+    def boot(self, first_boot):
+        with guest_session.launch_slot(self.home, self.token, self.record) as launch_id:
+            if launch_id is None:
+                raise RuntimeError('Guest stopped during installation')
+            channel = endpoint(self.home, launch_id)
+            # Never trust an inherited or pre-existing Windows socket ACL.
+            private_home(channel.parent, exclusive=True)
+            self.pending_launch = launch_id
+            check_directory(channel.parent)
+            if os.path.lexists(channel):
+                raise RuntimeError('Unexpected existing QMP socket')
+            if self.record is None:
+                register(self.config, self.home)
+            command = arguments(self.config, self.home, self.boot_install, first_boot, launch_id)
+            with open(self.home / 'qemu.log', 'ab') as log:
+                check_scope(self.home)
+                self.child = guest_process.spawn(command, log, process_environment(self.config))
+                self.record = None
+            native = identity(self.child.pid)
+            if native is None:
+                raise RuntimeError('QEMU exited during launch. See qemu.log')
+            record = machine.launched(self.config, self.home, self.token, launch_id, self.child.pid, native)
+            write_record(self.home / 'running.json', record)
+            self.record = record
+            self.pending_launch = None
+
+    def wait_for_acceptance(self, packages):
+        deadline = time.monotonic() + self.config['timeout']
+        driver = None
+        if self.config['os'] == 'macos' and self.boot_install:
+            from macos_install import RecoveryInstaller
+            driver = RecoveryInstaller(self.config, self.home, self.record)
+        reboots = 0
+        next_probe = 0
+        accepted = False
+        while time.monotonic() < deadline:
+            check_scope(self.home)
+            if read_record(self.home) != self.record:
+                raise RuntimeError('Guest stopped or changed during startup')
+            if self.child.poll() is not None:
+                if (accepted or self.child.returncode or not self.boot_install
+                        or reboots >= self.config.get('install_reboots', 0)):
+                    raise RuntimeError('QEMU exited before acceptance. Inspect qemu.log')
+                # Retry only a clean installer shutdown, always disk-first.
+                self.boot(first_boot=False)
+                reboots += 1
+                next_probe = 0
+                continue
+            if time.monotonic() >= next_probe:
+                next_probe = time.monotonic() + 3
+                if not accepted and self.monitor_ready():
+                    if driver is not None:
+                        driver.tick()
+                    if child_owns_listeners(self.child, {self.config['ssh_port']}) and self.accept():
+                        if packages and not self.runtime(packages):
                             continue
-                        if packages:
-                            with CliSignalScope() as cli:
-                                runtime_owner = TestEnvironmentOwner(cancellation=cli.cancellation)
-                                cli.execute(lambda: prepare_runtime(config, home, packages, runtime_owner))
-                                outcome = cli.result(runtime_owner)
-                            if outcome.error is not None:
-                                runtime_failure = outcome.error
-                                if runtime_owner.lease_retained or isinstance(runtime_failure, Cancelled):
-                                    break
-                                stopping = True
-                                record = {**record, 'phase': 'stopping'}
-                                write_record(home / 'running.json', record)
-                                print('Runtime check failed. Requesting ACPI shutdown.', file=sys.stderr, flush=True)
-                                if child.poll() is None:
-                                    child.stdin.write(b'system_powerdown\n')
-                                    child.stdin.flush()
-                                continue
-                            if outcome.status or child.poll() is not None or not alive(record) or request_path.exists():
-                                continue
-                        record = {**record, 'phase': 'ready'}
                         accepted = True
-                        if boot_install:
-                            write_record(home / 'installed.json', {'os': config['os']})
-                        write_record(home / 'running.json', record)
-                        print('Guest ready. Configured acceptance passed. Session remains supervised.', flush=True)
-                time.sleep(.2)
-            if runtime_failure is not None:
-                raise runtime_failure
-            if child.returncode and not stopping:
-                raise RuntimeError('QEMU exited unsuccessfully; inspect qemu.log')
-            if record['phase'] != 'ready' and not stopping:
-                raise RuntimeError('Guest exited before acceptance; installation is retained')
-    finally:
-        # Forced cancellation stops only this session's native QEMU. Failed cleanup
-        # retains the lock and process record rather than permitting a second writer.
-        with finish_supervision():
-            if child is not None:
-                if child.poll() is None:
-                    if record is not None:
-                        drain_guest(home, record, child, runtime_owner, config, stopping)
-                    else:
-                        child.kill()
-                child.wait(timeout=15)
-            if acquired:
-                guest_session.finish(home, token)
+                        self.cleanup = StartupCleanup.PRESERVE
+                if accepted and self.monitor_ready() and self.commit():
+                    return
+            time.sleep(.2)
+        raise RuntimeError('Guest readiness timed out. Installation is retained for run/resume')
+
+    def accept(self):
+        check_scope(self.home)
+        try:
+            machine.require_current(self.home, self.record)
+        except (RuntimeError, OSError):
+            # A clean installer exit can race the listener scan. Only the
+            # exact child's exit returns control to the cold-boot policy.
+            if self.child.poll() is None or read_record(self.home) != self.record:
+                raise
+            return False
+        return (acceptance_passed(self.config, self.home)
+                and self.child.poll() is None and alive(self.record))
+
+    def monitor_ready(self):
+        try:
+            return machine.running(self.home, self.record)
+        except (ValueError, OSError, RuntimeError):
+            # Retry the read-only probe within the original deadline, including
+            # after successful acceptance. Never replay the accepted operations.
+            return False
+
+    def runtime(self, packages):
+        with CliSignalScope() as cli:
+            self.runtime_owner = TestEnvironmentOwner(cancellation=cli.cancellation)
+            cli.execute(lambda: prepare_runtime(self.config, self.home, packages, self.runtime_owner, self.record))
+            outcome = cli.result(self.runtime_owner)
+        if outcome.error is None:
+            return not outcome.status
+        if not self.runtime_owner.lease_retained and not isinstance(outcome.error, Cancelled):
+            # Request graceful shutdown once. Never wait indefinitely or force after a failed ACPI attempt.
+            self.cleanup = StartupCleanup.PRESERVE
+            try:
+                with guest_session.startup_action(self.home, self.record) as admitted:
+                    if not admitted:
+                        raise RuntimeError('Guest lease in use')
+                    machine.powerdown(self.home, self.record)
+            except (OSError, RuntimeError, ValueError):
+                recovery_notice('Runtime failed. Check guest status before explicit shutdown.')
+        raise outcome.error
+
+    def commit(self):
+        with guest_session.startup_action(self.home, self.record) as admitted:
+            if not admitted:
+                return False
+            with defer_cancellation():
+                ready = {**self.record, 'phase': 'ready'}
+                if self.boot_install:
+                    write_record(self.home / 'installed.json', {'os': self.config['os']})
+                write_record(self.home / 'running.json', ready)
+                self.cleanup = StartupCleanup.HANDED_OFF
+                guest_session.release_launcher(self.home, ready)
+        print('Guest ready. QEMU is running independently.', flush=True)
+        return True
+
+    def rollback(self):
+        if self.child is not None:
+            if self.child.poll() is None:
+                if not self.record:
+                    self.child.kill()
+                elif not self.abort_boot():
+                    return
+            self.child.wait(timeout=15)
+        if self.pending_launch:
+            remove_endpoint(self.home, self.pending_launch)
+        guest_session.finish(self.home, self.token)
+
+    def abort_boot(self):
+        """No waiting for a borrower, and no implicit stop across uncertain mutations."""
+        test = self.home / guest_lease.TEST
+        try:
+            with guest_lease.guard(test):
+                current = read_record(self.home)
+                if current == {**self.record, 'phase': 'stopping'}:
+                    guest_session.release_launcher(self.home, current)
+                    return False
+                if self.runtime_owner is not None and self.runtime_owner.lease_retained:
+                    recovery_notice('Runtime lease retained. Verify APT and dpkg before stopping the guest.')
+                    machine.require_current(self.home, self.record)
+                    uncertain = {**self.record, 'phase': 'runtime-uncertain'}
+                    write_record(self.home / 'running.json', uncertain)
+                    guest_session.release_launcher(self.home, uncertain)
+                    return False
+                if self.cleanup == StartupCleanup.PRESERVE:
+                    guest_session.release_launcher(self.home, self.record)
+                    return False
+                if any(self.home.glob('stop-*.json')):
+                    raise RuntimeError('Unverified legacy stop order. Preserve guest for inspection')
+                guest_lease.recover_test(test)
+                if current is not None and current != self.record:
+                    raise RuntimeError('Guest ownership changed')
+                guest_lease.check_scope(self.home)
+                terminate(self.record)
+                return True
+        except (OSError, ValueError, RuntimeError):
+            recovery_notice('Startup could not safely finish. Inspect status and use an authorized stop.')
+            # Relinquish only our launcher reservation. The unaccepted native
+            # record stays non-borrowable, even if the CLI process is reused.
+            try:
+                guest_session.release_launcher(self.home, self.record)
+            except (OSError, ValueError, RuntimeError):
+                recovery_notice('Launch evidence retained for recovery.')
+            return False
+
+
+def stop_legacy(home, config, phase, record, owner, force):
+    """Only a pre-upgrade supervisor consumes stop requests."""
+    current_phase, current = state(config)
+    if current != record or current_phase != phase:
+        raise RuntimeError('Guest ownership or state changed. Refusing stop')
+    request = home / ('stop-' + record['token'] + '.json')
+    write_record(request, {'force': force, 'publisher': owner.token,
+                           'scope': guest_lease.scope_id(home, issuing=True)})
+    published = read_record(home)
+    if published is None or published['token'] != record['token']:
+        request.unlink(missing_ok=True)
+
+
+def wait_for_exit(record, seconds):
+    deadline = time.monotonic() + seconds
+    while not guest_lease.retired_process(record):
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Guest exit not confirmed. Inspect status before retrying')
+        time.sleep(.1)
+
+
+def stop(config, home, force, wait=False):
+    check_scope(home)
+    # Avoid opening a second monitor connection before dispatch. In particular,
+    # force only needs the peer identity, even when QMP is unresponsive.
+    record = read_record(home)
+    if isinstance(record, dict) and 'version' in record:
+        machine.validate(home, record)
+        phase = record['phase']
+        if guest_lease.retired_process(record):
+            phase, record = 'stopped', None
+    else:
+        phase, record = state(config)
+    if record is None:
+        if phase in ('recovery-required', 'stopped') and home.is_dir():
+            with guest_lease.guard(home / guest_lease.SESSION):
+                if guest_session.recover(config, home):
+                    print('Recovered abandoned guest reservation. No stop signal was sent.')
+                    return
+        raise RuntimeError('No verified running guest. Inspect status before recovery')
+    independent = 'version' in record
+    if not independent and phase not in {'booting', 'ready', 'paused', 'stopping', 'runtime-uncertain'}:
+        raise RuntimeError('Unverified legacy guest. Inspect retained state')
+    with TestEnvironmentOwner() as owner:
+        owner.acquire_lease(home, completion_check(config))
+        with guest_lease.guard(home / guest_lease.STOP):
+            if not independent:
+                if wait:
+                    raise RuntimeError('Use stop without --wait for a legacy supervisor')
+                with defer_cancellation():
+                    stop_legacy(home, config, phase, record, owner, force)
+                print('Stop requested from the original supervisor.')
+                return
+            machine.powerdown(home, record, force=force)
+    if wait or force:
+        wait_for_exit(record, 60 if wait else 5)
+    elif not guest_lease.retired_process(record):
+        print('ACPI shutdown requested. Check status or use stop --force if needed.')
+        return
+    try:
+        with guest_lease.guard(home / guest_lease.SESSION):
+            if read_record(home) == {**record, 'phase': 'stopping'}:
+                guest_session.recover(config, home)
+    except FileExistsError:
+        # A concurrent launcher owns cleanup. Never act on its next launch.
+        if wait and read_record(home) == {**record, 'phase': 'stopping'}:
+            raise RuntimeError('Guest exited but cleanup is pending. Retry stop before leaving this host') from None
+    print('Guest exited.')
 
 
 def main(argv=None):
@@ -460,9 +525,12 @@ def main(argv=None):
     parser.add_argument('action', choices=['install', 'run', 'stop', 'status', 'plan'])
     parser.add_argument('profile', type=Path)
     parser.add_argument('--force', action='store_true', help='force stop the owned guest process')
+    parser.add_argument('--wait', action='store_true', help='wait up to 60 seconds for guest exit and cleanup')
     parser.add_argument('--requirements', type=Path, help='Portable project desktop runtime requirements')
     parser.add_argument('--package', action='append', default=[], help='Ubuntu binary runtime package for run (repeatable)')
     args = parser.parse_args(argv)
+    if args.wait and args.action != 'stop':
+        raise ValueError('--wait requires stop')
     config = load(args.profile)
     home = Path(config['state_dir'])
     if args.package:
@@ -482,42 +550,18 @@ def main(argv=None):
         config = prepare(config, build_runtime=False)
         print(json.dumps(arguments(config, home, True), indent=2))
         return
-    if args.action in {'status', 'stop'}:
+    if args.action == 'status':
         phase, record = state(config)
-        if args.action == 'status':
-            print(json.dumps({'name': config['name'], 'phase': phase,
-                              'pid': record['pid'] if record else None,
-                              'dedicated': (home / 'dedicated.json').exists(),
-                              'draining': (home / 'session.lock/draining').exists(),
-                              'supervisor_owner': guest_lease.owner_status(home / guest_lease.SESSION),
-                              'test_owner': guest_lease.owner_status(home / guest_lease.TEST),
-                              'test_lease': (home / 'test-environment.lock').exists()}))
-        else:
-            check_scope(home)
-            if phase == 'recovery-required':
-                with guest_lease.guard(home / guest_lease.SESSION):
-                    if guest_session.recover(config, home):
-                        print('Recovered abandoned guest reservation. No stop signal was sent.')
-                        return
-            if record is None or phase not in {'booting', 'ready', 'paused', 'stopping', 'runtime-uncertain'}:
-                raise RuntimeError('No verified supervised guest; inspect retained state before recovery')
-            # Serialize the stop request with tests. A new test also checks for a pending stop.
-            with TestEnvironmentOwner() as owner:
-                owner.acquire_lease(home, completion_check(config))
-                # The stop writer and the final removal of running.json form
-                # one handoff, including sudden death just after publication.
-                with guest_lease.guard(home / guest_lease.STOP), defer_cancellation():
-                    current_phase, current = state(config)
-                    if current != record or current_phase != phase:
-                        raise RuntimeError('Guest ownership or state changed; refusing stop')
-                    request = home / ('stop-' + record['token'] + '.json')
-                    write_record(request, {'force': args.force, 'publisher': owner.token,
-                                           'scope': guest_lease.scope_id(home, issuing=True)})
-                    # Older supervisors do not take the stop guard.
-                    published = read_record(home)
-                    if published is None or published['token'] != record['token']:
-                        request.unlink(missing_ok=True)
-            print('Stop requested; the supervising session will report completion.')
+        print(json.dumps({'name': config['name'], 'phase': phase,
+                          'pid': record['pid'] if record else None,
+                          'dedicated': (home / 'dedicated.json').exists(),
+                          'draining': (home / 'session.lock/draining').exists(),
+                          'launcher_owner': guest_lease.owner_status(home / guest_lease.SESSION),
+                          'test_owner': guest_lease.owner_status(home / guest_lease.TEST),
+                          'test_lease': (home / guest_lease.TEST).exists()}))
+        return
+    if args.action == 'stop':
+        stop(config, home, args.force, args.wait)
         return
     if args.action == 'run' and not home.is_dir():
         raise ValueError('No initialized disk; run install first')
@@ -526,7 +570,7 @@ def main(argv=None):
         raise Cancelled(number)
     for number in signals():
         signal.signal(number, cancel)
-    supervise(config, home, args.action == 'install', prepare)
+    launch(config, home, args.action == 'install', prepare)
 
 
 if __name__ == '__main__':
