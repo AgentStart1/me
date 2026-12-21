@@ -299,21 +299,21 @@ class RebootAcceptanceTests(unittest.TestCase):
         self.probe = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.probe)
 
-    def test_appium_startup_waits_after_ssh_recovers(self):
+    def test_guest_acceptance_waits_after_ssh_recovers(self):
         ssh = Mock(side_effect=[subprocess.TimeoutExpired('fixture', 1),
                                subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)])
         unchanged = Mock()
         with patch.object(self.probe.time, 'monotonic', return_value=0), patch.object(self.probe.time, 'sleep'):
-            self.probe.wait_appium(ssh, unchanged, 30)
+            self.probe.wait_guest(ssh, unchanged, 30)
         self.assertEqual(ssh.call_count, 3)
         self.assertEqual(unchanged.call_count, 6)
         self.assertTrue(all(call.args[1] <= 15 for call in ssh.call_args_list))
 
-    def test_appium_readiness_does_not_extend_cycle_deadline(self):
+    def test_guest_readiness_does_not_extend_cycle_deadline(self):
         ssh = Mock(return_value=subprocess.CompletedProcess([], 1))
         with patch.object(self.probe.time, 'monotonic', side_effect=[9, 10, 10]), patch.object(self.probe.time, 'sleep') as sleep:
-            with self.assertRaisesRegex(RuntimeError, 'Appium acceptance timed out'):
-                self.probe.wait_appium(ssh, Mock(), 10)
+            with self.assertRaisesRegex(RuntimeError, 'guest acceptance timed out'):
+                self.probe.wait_guest(ssh, Mock(), 10)
         ssh.assert_called_once()
         self.assertEqual(ssh.call_args.args[1], 1)
         sleep.assert_not_called()
@@ -323,7 +323,7 @@ class RebootAcceptanceTests(unittest.TestCase):
         unchanged = Mock(side_effect=[None, RuntimeError('QEMU replaced')])
         with patch.object(self.probe.time, 'monotonic', return_value=0):
             with self.assertRaisesRegex(RuntimeError, 'QEMU replaced'):
-                self.probe.wait_appium(ssh, unchanged, 30)
+                self.probe.wait_guest(ssh, unchanged, 30)
 
 
 if __name__ == '__main__':

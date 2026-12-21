@@ -75,13 +75,8 @@ def prepare(base, output, extensions, windows_desktop=False, assets=None, requir
         if windows_desktop:
             if os.name != 'nt' or manifest['platform'] != 'win32':
                 raise ValueError('Build the Windows desktop helper on a Windows host')
-            source = Path(folder) / 'desktop-helper.cs'
-            source.write_bytes((templates / 'desktop-helper.cs.tpl').read_bytes())
-            compiler = Path(folder) / 'compile-desktop-helper.ps1'
-            compiler.write_bytes((templates / 'compile-desktop-helper.ps1.tpl').read_bytes())
-            # Compilation happens here on the host. Guests only load the assembly.
-            subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(compiler),
-                str(source), str(root / 'desktop-helper.dll')], check=True)
+            from windows_desktop import build_helper
+            build_helper(root / 'desktop-helper.dll')
         output.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(root.rglob('*')):

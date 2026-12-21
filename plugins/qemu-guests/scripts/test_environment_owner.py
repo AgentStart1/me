@@ -1,12 +1,12 @@
 """One execution owner for host resources and an optional guest test lease."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from enum import Enum, auto
 import json
-import os
 from pathlib import Path
 import uuid
 
-from process_identity import identity, write_record
+import guest_lease
+from process_identity import write_record
 from resource_ownership import defer_cancellation
 from test_cancellation import CancellationRequest, WorkerDrainError, current_cancellation
 
@@ -38,6 +38,8 @@ class TestEnvironmentOwner:
         self.token = uuid.uuid4().hex
         self.state = OwnerState.NEW
         self._resources = ExitStack()
+        self._lease_guard = ExitStack()
+        self._guest = {}
         request = current_cancellation() if cancellation is None else cancellation
         self.cancellation = CancellationRequest() if request is None else request
         self._cooperative = request is not None
@@ -73,26 +75,78 @@ class TestEnvironmentOwner:
         except BaseException as error:
             if self._cooperative:
                 self.__exit__(type(error), error, error.__traceback__)
+            else:
+                self._lease_guard.close()
             raise
         return self
 
-    def acquire_lease(self, home):
-        """Attach a guest reservation before acquiring guest-test resources."""
+    def acquire_lease(self, home, verify=None, *, check_current=None):
+        """Check any launch constraint under the guard before touching an older reservation."""
         self._require_active()
         if self.path is not None:
             raise RuntimeError('Test environment already owns a guest lease')
-        path = Path(home) / 'test-environment.lock'
+        path = Path(home) / guest_lease.TEST
+        with ExitStack() as claim:
+            with defer_cancellation():
+                claim.enter_context(guest_lease.guard(path))
+            if check_current is not None:
+                check_current()
+            guest_lease.recover_test(path, verify)
+            with defer_cancellation():
+                record = guest_lease.create(path, self.token)
+                self._lease_guard = claim.pop_all()
+                self.path = path
+                self.state = OwnerState.RETAINED  # Publication failure must leave the reservation intact.
+                try:
+                    write_record(self.path / 'owner.json', {**record, 'phase': 'active'})
+                except BaseException as error:
+                    self._observe(error, cleanup=True)
+                    raise
+                self.state = OwnerState.ACTIVE
+
+    def bind_guest(self, session, user):
+        self._require_active()
+        self._guest = {'session': session, 'user': user}
+
+    def own_transport(self, transport):
+        self._require_active()
+        if self.path is None:
+            raise RuntimeError('Guest transport requires a guest lease')
+        self._resources.callback(self.cleanup, transport.close)
+        transport.reservation = (self.path, self.token)
+
+    def mark_work(self, kind, **details):
+        """Persist a recovery boundary *before* exposing a new guest resource."""
+        self._require_active()
+        if self.path is None:
+            raise RuntimeError('Guest work requires a guest lease')
         with defer_cancellation():
-            path.mkdir()  # Never adopt or steal another owner's reservation.
-            self.path = path
-            self.state = OwnerState.RETAINED  # Publication failure must leave the reservation intact.
-            try:
-                write_record(self.path / 'owner.json', {'pid': os.getpid(), 'identity': identity(os.getpid()),
-                             'token': self.token, 'phase': 'active'})
-            except BaseException as error:
-                self._observe(error, cleanup=True)
-                raise
-            self.state = OwnerState.ACTIVE
+            record = guest_lease.read(self.path)
+            if record.get('token') != self.token or record.get('phase') != 'active':
+                raise RuntimeError('Test lease ownership changed; refusing guest work')
+            guest = self._guest if kind != 'idle' else {}
+            write_record(self.path / 'owner.json', {**record, 'work': {'kind': kind, **guest, **details}})
+
+    @contextmanager
+    def guest_mutation(self, kind='mutation', **details):
+        """Keep the lease until a remote write is verified or cleanup owns it.
+
+        An interrupted SSH client cannot attest to the result on the guest.
+        Do read-only checks before entering this boundary.
+        """
+        self._require_active()
+        if self.path is None:
+            raise RuntimeError('Guest mutation requires a guest lease')
+        self.checkpoint()
+        previous = guest_lease.read(self.path)['work']
+        self.mark_work(kind, **details)
+        try:
+            yield
+            self.mark_work(**previous)
+        except BaseException as error:
+            self._observe(error)
+            self.retain()
+            raise
 
     def retain(self):
         self.cancellation.require_main_thread()
@@ -163,6 +217,8 @@ class TestEnvironmentOwner:
     def callback(self, function, *args, **kwargs):
         self._require_active()
         self._resources.callback(self.cleanup, function, *args, **kwargs)
+        if self.path is not None and guest_lease.read(self.path)['work'] == {'kind': 'idle'}:
+            self.mark_work('external')  # No crash-time verifier for arbitrary resources.
 
     def on_drained(self, function):
         """Publish metadata after all cleanup, while still holding the guest lease.
@@ -211,6 +267,13 @@ class TestEnvironmentOwner:
         return self.cancellation.wait(child, checkpoint=self.checkpoint) if self._cooperative else child.wait()
 
     def __exit__(self, kind, error, traceback):
+        self.cancellation.require_main_thread()
+        try:
+            return self._finish(kind, error, traceback)
+        finally:
+            self._lease_guard.close()
+
+    def _finish(self, kind, error, traceback):
         """Drain owned resources, then propagate the first cancellation unchanged.
 
         Cleanup failures remain attached as an aggregate cause. A clean cancel
@@ -286,8 +349,7 @@ class TestEnvironmentOwner:
                 if record['token'] != self.token or record.get('phase') != 'active':
                     self.state = OwnerState.RETAINED
                     raise RuntimeError('Test lease ownership changed; refusing release')
-                path.unlink()
-                self.path.rmdir()
+                guest_lease.retire(self.path, record)
             self.state = OwnerState.RELEASED
         return suppressed
 

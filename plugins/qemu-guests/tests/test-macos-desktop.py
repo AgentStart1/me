@@ -3,6 +3,7 @@ import importlib.util
 from contextlib import nullcontext, redirect_stdout
 import io
 import json
+import os
 import signal
 from pathlib import Path
 import sys
@@ -14,6 +15,8 @@ import zipfile
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
+import guest_machine
+from process_identity import identity
 from macos_console import (MacConsole, authorization_prompt, authorization_password_field,
                            login_password_field, ocr_rows, text_keys)
 from macos_desktop_plan import load
@@ -471,8 +474,8 @@ class ReceiptTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('macos_desktop_receipts', SCRIPTS / 'macos-desktop.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        for phase in ('ready', 'failed', 'recovery-required'):
-            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory:
+        for phase, independent in [('ready', False), ('ready', True), ('failed', True), ('recovery-required', True)]:
+            with self.subTest(phase=phase, independent=independent), tempfile.TemporaryDirectory() as directory:
                 home = Path(directory)
                 (home / 'known_hosts').touch()
                 state = home / 'macos-desktop/state.json'
@@ -481,7 +484,15 @@ class ReceiptTests(unittest.TestCase):
                 failure = ValueError('qualification failed') if phase == 'failed' else OSError('cleanup failed')
                 if phase == 'recovery-required':
                     transport.close.side_effect = failure
-                record = {'pid': 1, 'identity': ['fixture', 1], 'token': 'fixture'}
+                config = {'os': 'macos', 'graphical': True, 'state_dir': str(home),
+                          'ssh_port': 2230, 'qmp_port': 2231}
+                if independent:
+                    record = guest_machine.launched(config, home, 'a' * 32, 'b' * 32,
+                                                    os.getpid(), identity(os.getpid()))
+                    record['phase'] = 'ready'
+                    guest_machine.validate(home, record)
+                else:
+                    record = {'pid': 1, 'identity': ['fixture', 1], 'token': 'fixture'}
                 original_write = module.write_record
                 published = []
                 def publish(path, value):
@@ -491,17 +502,18 @@ class ReceiptTests(unittest.TestCase):
                         self.assertIsNot(owner.state, OwnerState.RELEASED)
                         published.append(value['phase'])
                     original_write(path, value)
-                with patch.object(module, 'verified_record', return_value=record), \
+                with patch.object(module.guest_reuse, 'ready_record', return_value=record), \
                         patch.object(module, 'GuestTransport', return_value=transport), \
                         patch.object(module, 'shell', side_effect=[b'24H32', b'x86_64']), \
                         patch.object(module, 'verify_desktop', side_effect=failure if phase == 'failed' else None,
                                      return_value={'native': True}), patch.object(module, 'write_record', side_effect=publish):
                     expected = self.assertRaises(type(failure)) if phase != 'ready' else nullcontext()
                     with expected, redirect_stdout(io.StringIO()):
-                        module.run('verify', {'os': 'macos', 'graphical': True, 'state_dir': str(home)},
-                                   Mock(digest='fixture', expected_build='24H32'), owner=owner)
+                        module.run('verify', config, Mock(digest='fixture', expected_build='24H32'), owner=owner)
                 self.assertEqual(published, [phase])
                 self.assertEqual(json.loads(state.read_text())['phase'], phase)
+                if phase == 'ready':
+                    self.assertFalse((home / 'test-environment.lock').exists())
 
     def test_a_competing_reservation_cannot_overwrite_a_ready_receipt(self):
         spec = importlib.util.spec_from_file_location('macos_desktop_cli', SCRIPTS / 'macos-desktop.py')
@@ -529,6 +541,7 @@ class PreparationTests(unittest.TestCase):
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
         self.transport = Mock(target='test@127.0.0.1')
+        self.transport.scp.return_value = ['scp']
         self.file = Mock(source=Path('prepared.tar.gz'), sha256='a' * 64)
         self.file.name = 'prepared.tar.gz'
         self.plan = Mock(files=(self.file,), setup_script=b'true\n', password='synthetic-secret')
@@ -663,7 +676,7 @@ class PreparationTests(unittest.TestCase):
                 owner.checkpoint()
 
         with patch.object(sys, 'argv', ['macos-desktop.py', 'verify', 'guest.json', '--plan', 'plan.json']):
-            with patch.object(self.module, 'guest_config'), patch.object(self.module, 'desktop_plan'):
+            with patch.object(self.module, 'guest_config', return_value={'appium': {}}), patch.object(self.module, 'desktop_plan'):
                 with patch.object(self.module, 'run', side_effect=operation):
                     with patch.object(self.module, 'report_cleanup'):
                         self.assertEqual(self.module.main(), 130)

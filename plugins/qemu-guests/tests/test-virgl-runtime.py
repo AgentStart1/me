@@ -84,7 +84,8 @@ class VirglTests(unittest.TestCase):
         archive = self.home / 'qemu.tar.xz'
         archive.write_bytes(b'corrupt archive')
         cache = self.home / 'cache'
-        with patch.object(runtime.ctypes, 'WinDLL'), patch.object(runtime, 'msys_root', return_value=self.home), \
+        # Simulate the hypervisor preflight without replacing kernel32 for the lock owner.
+        with patch.object(runtime, 'ctypes'), patch.object(runtime, 'msys_root', return_value=self.home), \
                 patch.object(runtime.subprocess, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'source checksum mismatch'):
                 runtime.build(cache=cache, qemu_archive=archive)

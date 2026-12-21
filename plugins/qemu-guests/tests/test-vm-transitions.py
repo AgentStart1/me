@@ -459,7 +459,9 @@ class LifecycleTests(unittest.TestCase):
         stopper = self.controller()
         stopper.args.force = 'false'
         stopper.step.side_effect = state_module.Cancelled(signal.SIGTERM)
-        self.assertEqual(self.execute('stop', stopper), 128 + signal.SIGTERM)
+        with patch.object(lifecycle, 'process_target') as target:
+            self.assertEqual(self.execute('stop', stopper), 128 + signal.SIGTERM)
+        target.return_value.__enter__.return_value.wait.assert_not_called()
         self.assertEqual(self.state.snapshot().phase, Phase.STOPPING)
         self.assertTrue(self.helper.exists())
         self.assertTrue(self.alive)

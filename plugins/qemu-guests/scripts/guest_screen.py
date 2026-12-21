@@ -1,53 +1,12 @@
 """Bounded read-only QMP screen capture for a registered, verified work guest."""
 import base64
-import json
 from pathlib import Path
 import re
-import socket
 import tempfile
-import time
 
+from guest_qmp import Qmp
 from guest_registry import entries, state
 from process_identity import identity, owns_listeners
-
-
-class Qmp:
-    def __init__(self, port):
-        self.socket = socket.create_connection(('127.0.0.1', port), timeout=3)
-        self.socket.settimeout(3)
-        self.stream = self.socket.makefile('rwb')
-        try:
-            if 'QMP' not in self.read():
-                raise ValueError('Invalid QMP greeting')
-            self.execute('qmp_capabilities')
-        except BaseException:
-            self.close()
-            raise
-
-    def read(self):
-        line = self.stream.readline(1024 * 1024)
-        if not line.endswith(b'\n'):
-            raise ValueError('Incomplete QMP response')
-        return json.loads(line)
-
-    def execute(self, command, arguments=None):
-        request = {'execute': command}
-        if arguments is not None:
-            request['arguments'] = arguments
-        self.stream.write(json.dumps(request).encode() + b'\r\n')
-        self.stream.flush()
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            response = self.read()
-            if 'error' in response:
-                raise RuntimeError('QMP command failed: ' + response['error'].get('class', 'unknown'))
-            if 'return' in response:
-                return response['return']
-        raise TimeoutError('QMP response timed out')
-
-    def close(self):
-        self.stream.close()
-        self.socket.close()
 
 
 def capture(identifier):
@@ -60,7 +19,7 @@ def capture(identifier):
         raise ValueError('GPU scanout has no QMP surface; use native Appium screenshots')
     phase, record = state(item)
     if phase not in {'booting', 'ready', 'paused'} or record is None:
-        raise ValueError('Guest is not supervised and running')
+        raise ValueError('Guest is not verified and running')
     if not owns_listeners(record['pid'], {item['qmp_port']}):
         raise ValueError('QMP listener does not belong to this guest')
     # Temp files are private, bounded and removed even when capture fails. The

@@ -11,18 +11,19 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from guest_config import load
 from guest_registry import entries, state
+from guest_reuse import acceptance_summary, check_installation
 from guest_screen import Qmp
 from process_identity import identity, owns_listeners
 
 
-def wait_appium(ssh, unchanged, deadline):
-    """SSH readiness precedes interactive Appium startup; share the cycle deadline."""
+def wait_guest(ssh, unchanged, deadline):
+    """SSH can be ready before the desktop. Share the cycle deadline."""
     command = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/ProgramData/qemu-guests/verify.ps1'
     while True:
         unchanged()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError('Post-restart guest Appium acceptance timed out')
+            raise RuntimeError('Post-restart guest acceptance timed out')
         try:
             result = ssh(command, min(15, remaining))
         except subprocess.TimeoutExpired:
@@ -36,10 +37,13 @@ def wait_appium(ssh, unchanged, deadline):
 
 
 def validate(config, report, save, cycles, timeout):
+    if config.get('acceptance'):
+        raise ValueError('WHPX reboot qualification requires the built-in Windows verifier')
+    check_installation(config, Path(config['state_dir']))
     item = next(entry for entry in entries() if entry['state_dir'] == config['state_dir'])
     phase, record = state(item)
     if phase != 'ready' or not owns_listeners(record['pid'], {config['qmp_port']}):
-        raise RuntimeError('Guest must be supervised and ready with its own QMP listener')
+        raise RuntimeError('Guest must be verified and ready with its own QMP listener')
 
     def unchanged():
         if identity(record['pid']) != record['identity']:
@@ -98,14 +102,14 @@ def validate(config, report, save, cycles, timeout):
                 break
             time.sleep(min(3, max(0, timeout - (time.monotonic() - started))))
         processors()
-        wait_appium(ssh, unchanged, started + timeout)
+        wait_guest(ssh, unchanged, started + timeout)
         unchanged()
         report['cycles'].append({'cycle': cycle, 'bootTime': before,
                                  'seconds': round(time.monotonic() - started, 2),
-                                 'sameQemuProcess': True, 'processors': 4, 'appiumReady': True})
+                                 'sameQemuProcess': True, 'processors': 4, **acceptance_summary(config)})
         save()
         print(f'Restart {cycle}/{cycles} passed in the same four-vCPU QEMU process.', flush=True)
-    report['appiumReady'] = True
+    report.update(acceptance_summary(config))
 
 
 def main():

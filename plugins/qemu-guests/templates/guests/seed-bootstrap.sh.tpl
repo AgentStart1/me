@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 umask 077
-mount_dir=$(mktemp -d /run/appium-seed.XXXXXXXX)
+mount_dir=$(mktemp -d /run/guest-seed.XXXXXXXX)
 cleanup() {
     umount "$mount_dir" 2>/dev/null || true
     rmdir "$mount_dir" 2>/dev/null || true

@@ -41,8 +41,9 @@ class EnvironmentCliTests(unittest.TestCase):
             opener = Mock()
             opener.open.return_value = io.BytesIO(b'{"value":{"ready":true}}')
             patches = {'load': Mock(return_value=config), 'guest_config': Mock(return_value=guest),
-                       'ready_record': Mock(return_value={'pid': 123}), 'LinuxTransport': Mock(return_value=transport),
+                       'LinuxTransport': Mock(return_value=transport),
                        'AppiumProxy': Mock(return_value=proxy), 'CommandTree': Mock(return_value=tree)}
+            resources.enter_context(patch('guest_reuse.ready_record', return_value={'pid': 123}))
             resources.enter_context(patch.multiple(environment, **patches))
             resources.enter_context(patch.object(environment.urllib.request, 'build_opener', return_value=opener))
             resources.enter_context(patch.object(environment.shutil, 'which',

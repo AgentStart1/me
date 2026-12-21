@@ -65,10 +65,13 @@ class GuestPanelTests(unittest.TestCase):
     def test_headless_guest_has_no_screen_endpoint(self):
         config = {**self.config, 'graphical': False}
         command = vm.arguments(config, self.home, False)
-        self.assertNotIn('-qmp', command)
+        self.assertEqual(command.count('-qmp'), 1)
+        self.assertTrue(command[command.index('-qmp') + 1].startswith('unix:'))
+        self.assertEqual(command[command.index('-monitor') + 1], 'none')
 
     def test_graphical_guest_uses_loopback_qmp(self):
         command = vm.arguments(self.config, self.home, False)
+        self.assertEqual(command.count('-qmp'), 2)
         self.assertIn('tcp:127.0.0.1:23401,server=on,wait=off', command)
 
     def test_recovery_keyboard_input_is_ordered_and_fixed_command_only(self):

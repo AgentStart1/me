@@ -6,7 +6,9 @@ import subprocess
 import tempfile
 import time
 
-from guest_screen import Qmp
+from guest_qmp import Qmp
+from guest_session import startup_action
+from guest_lease import check_scope
 from process_identity import identity, owns_listeners, write_record
 
 
@@ -71,20 +73,27 @@ class RecoveryInstaller:
         self.next_probe = time.monotonic() + 5
         if identity(self.record['pid']) != self.record['identity'] or not owns_listeners(self.record['pid'], {self.config['qmp_port']}):
             return
+        check_scope(self.home)
         client = Qmp(self.config['qmp_port'])
         try:
             text = self.screen_text(client)
-            if self.phase == 'waiting-recovery' and ('disk utility' in text or 'restore from time machine' in text):
-                press_keys(client, ['shift', 'meta_l', 't'])
-                self.phase = 'waiting-terminal'
-                write_record(self.marker, {'phase': self.phase})
-            elif self.phase == 'waiting-terminal' and terminal_ready(text):
-                # Record the handoff before sending a potentially destructive
-                # installer command. A crash requires inspection, never a blind retry.
-                write_record(self.marker, {'phase': 'installer-started'})
-                self.phase = 'installer-started'
-                for keys in text_keys('sh /Volumes/GUESTSEED/macos-install.sh\n'):
-                    press_keys(client, keys)
-                print('macOS Recovery handed off to unattended startosinstall.', flush=True)
+            # OCR can outlive a concurrent stop. Recheck under the same guard
+            # used for shutdown, through the last key (including Return).
+            with startup_action(self.home, self.record) as admitted:
+                if not admitted:
+                    return
+                if self.phase == 'waiting-recovery' and ('disk utility' in text or 'restore from time machine' in text):
+                    press_keys(client, ['shift', 'meta_l', 't'])
+                    self.phase = 'waiting-terminal'
+                    write_record(self.marker, {'phase': self.phase})
+                elif self.phase == 'waiting-terminal' and terminal_ready(text):
+                    # Record the handoff before sending a potentially destructive
+                    # installer command. A crash requires inspection, never a blind retry.
+                    write_record(self.marker, {'phase': 'installer-started'})
+                    self.phase = 'installer-started'
+                    for keys in text_keys('sh /Volumes/GUESTSEED/macos-install.sh\n'):
+                        check_scope(self.home)
+                        press_keys(client, keys)
+                    print('macOS Recovery handed off to unattended startosinstall.', flush=True)
         finally:
             client.close()

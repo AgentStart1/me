@@ -100,8 +100,13 @@ class InitializationSnapshotTests(unittest.TestCase):
         self.script.write_bytes(b'echo replacement\n')
         config['runtime_requirements']['sha256'] = 'mutable-view-corruption'
         state = self.root / 'state'; state.mkdir()
-        with patch.object(module, 'verify_inputs'), patch.object(module.subprocess, 'run'):
+        def image_command(command, **kwargs):
+            if command[1] == 'convert':
+                Path(command[-1]).write_bytes(b'new disk')
+
+        with patch.object(module, 'verify_inputs'), patch.object(module.subprocess, 'run', side_effect=image_command):
             module.initialize(config, state)
+        self.assertTrue((state / module.guest_layers.BOOTSTRAP).is_file())
         record = json.loads((state / 'runtime-requirements.json').read_text())
         self.assertEqual(record, expected)
         with zipfile.ZipFile(state / 'seed/payload.zip') as archive:

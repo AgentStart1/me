@@ -5,9 +5,11 @@ from pathlib import Path
 import subprocess
 import time
 import threading
+import uuid
 import zipfile
 from resource_ownership import Cancelled, defer_cancellation
-from test_cancellation import current_cancellation
+from guest_lease import watch_command
+from test_cancellation import CancellationRequest, current_cancellation
 from test_environment_owner import CleanupUncertain
 
 
@@ -23,7 +25,15 @@ def quote(path):
     return "'" + str(path).replace("'", "''") + "'"
 
 
+def known_hosts_option(path):
+    # ssh parses -o values as configuration, even with an argument vector.
+    value = str(path).replace('\\', '\\\\').replace('"', '\\"')
+    return f'UserKnownHostsFile="{value}"'
+
+
 class GuestTransport:
+    reservation = None
+
     def __init__(self, config, temporary):
         self.target = config['ssh_user'] + '@127.0.0.1'
         self.key = config['access_key']
@@ -33,7 +43,7 @@ class GuestTransport:
         self.serial = 0
         self.cancellation = current_cancellation()
         known_hosts = Path(config['state_dir']) / 'known_hosts' if config.get('state_dir') else None
-        self.host_keys = ['-o', 'UserKnownHostsFile=' + str(known_hosts), '-o', 'StrictHostKeyChecking=yes'] if known_hosts and known_hosts.exists() else []
+        self.host_keys = ['-o', known_hosts_option(known_hosts), '-o', 'StrictHostKeyChecking=yes'] if known_hosts and known_hosts.exists() else []
 
     def ssh(self):
         return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
@@ -42,27 +52,39 @@ class GuestTransport:
 
     def run(self, command, timeout=180, operation='SSH command', stdin_data=None):
         with self.cancellation.worker() if self.cancellation is not None else nullcontext():
-            result = (self._run_cancellable(command, timeout, stdin_data) if self.cancellation is not None
-                      else subprocess.run(command, input=stdin_data, capture_output=True, timeout=timeout))
+            reservation = self.reservation if threading.current_thread() is threading.main_thread() else None
+            with watch_command(*reservation) if reservation else nullcontext() as started:
+                result = (self._run_cancellable(command, timeout, stdin_data, started)
+                          if self.cancellation is not None or started else
+                          subprocess.run(command, input=stdin_data, capture_output=True, timeout=timeout))
             if result.returncode:
                 # Commands and output can contain credentials; do not echo them.
-                (self.temporary.parent / 'transport-error.log').write_bytes(result.stdout + result.stderr)
-                raise RuntimeError(f'Guest {operation} failed (exit {result.returncode}); inspect private transport-error.log')
+                diagnostic = self.temporary.parent / 'transport-error.log'
+                try:
+                    with diagnostic.open('xb') as output:
+                        output.write(result.stdout + result.stderr)
+                except FileExistsError:
+                    diagnostic = self.temporary.parent / ('.transport-error-' + uuid.uuid4().hex + '.log')
+                    with diagnostic.open('xb') as output:
+                        output.write(result.stdout + result.stderr)
+                raise RuntimeError(f'Guest {operation} failed (exit {result.returncode}); inspect private {diagnostic.name}')
             return result.stdout
 
-    def _run_cancellable(self, command, timeout, stdin_data):
-        self.cancellation.checkpoint()
-        # This child is owned before the next checkpoint, including constructor
-        # preflight calls made before the transport itself is registered.
-        with defer_cancellation() if threading.current_thread() is threading.main_thread() else nullcontext():
-            child = subprocess.Popen(command, stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            self.children.append(child)
-        deadline = time.monotonic() + timeout
-        payload = stdin_data
+    def _run_cancellable(self, command, timeout, stdin_data, started=None):
+        request = self.cancellation or CancellationRequest()
+        request.checkpoint()
+        child = None
         try:
+            with defer_cancellation() if threading.current_thread() is threading.main_thread() else nullcontext():
+                child = subprocess.Popen(command, stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.children.append(child)
+                if started:
+                    started(child)
+            deadline = time.monotonic() + timeout
+            payload = stdin_data
             while True:
-                self.cancellation.checkpoint()
+                request.checkpoint()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired(command, timeout)
@@ -72,15 +94,16 @@ class GuestTransport:
                 except subprocess.TimeoutExpired:
                     payload = None
         except BaseException as error:
-            self.cancellation.observe(error)
+            request.observe(error)
             raise
         finally:
-            try:
-                self.stop(child)
-                self.children.remove(child)
-            except BaseException as error:
-                self.cancellation.observe(error)
-                raise TransportCleanupError([error]) from error
+            if child is not None:
+                try:
+                    self.stop(child)
+                    self.children.remove(child)
+                except BaseException as error:
+                    request.observe(error)
+                    raise TransportCleanupError([error]) from error
 
     @staticmethod
     def encoded(script):

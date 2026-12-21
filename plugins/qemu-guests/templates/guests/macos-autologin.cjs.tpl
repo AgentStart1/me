@@ -1,8 +1,4 @@
 const fs = require('node:fs');
-const path = require('node:path');
-const {randomUUID} = require('node:crypto');
-const {spawnSync} = require('node:child_process');
-
 function encodePassword(password) {
     if (!Buffer.isBuffer(password) || !password.length || password.includes(0)) {
         throw Error('A nonempty generated account password is required');
@@ -15,36 +11,17 @@ function encodePassword(password) {
     return data;
 }
 
-function configure(user) {
-    if (process.platform !== 'darwin' || process.getuid() !== 0 || typeof user !== 'string' ||
-        !/^[a-z][a-z0-9_-]*$/.test(user)) {
-        throw Error('A validated test account and macOS root context are required');
-    }
-    const password = fs.readFileSync(path.join(__dirname, 'account-password'));
-    const encoded = encodePassword(password);
-    // Do not expose child arguments or password bytes in thrown process errors.
-    if (spawnSync('/usr/bin/dscl', ['.', '-authonly', user, password.toString('utf8')],
-        {stdio: 'ignore'}).status !== 0) throw Error('Test-account authentication failed');
-    const temporary = '/etc/.kcpassword-' + randomUUID();
+// Run on the private package builder before product assembly.
+function prepare(directory) {
+    const path = require('node:path');
+    const password = fs.readFileSync(path.join(directory, 'account-password'));
     try {
-        fs.writeFileSync(temporary, encoded, {flag: 'wx', mode: 0o600});
-        fs.chownSync(temporary, 0, 0);
-        fs.renameSync(temporary, '/etc/kcpassword');
+        fs.writeFileSync(path.join(directory, 'login-data'), encodePassword(password),
+            {flag: 'wx', mode: 0o600});
     } finally {
-        fs.rmSync(temporary, {force: true});
         password.fill(0);
-    }
-    // Apple's installer leaves a one-shot login flag which otherwise deletes
-    // both autoLoginUser and kcpassword when the first desktop session starts.
-    for (const [name, type, value] of [['oneTimeAutoLogin', '-bool', 'false'],
-        ['autoLoginUser', '-string', user],
-        ['autoLoginUserScreenLocked', '-bool', 'false']]) {
-        if (spawnSync('/usr/bin/defaults', ['write', '/Library/Preferences/com.apple.loginwindow',
-            name, type, value], {stdio: 'ignore'}).status !== 0) {
-            throw Error('Could not configure test-account automatic login');
-        }
     }
 }
 
-if (require.main === module) configure(process.argv[2]);
-module.exports = {encodePassword};
+if (require.main === module) prepare(process.argv[2]);
+module.exports = {encodePassword, prepare};

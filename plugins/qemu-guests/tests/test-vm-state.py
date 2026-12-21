@@ -214,6 +214,27 @@ class StateTests(unittest.TestCase):
                 lifecycle.step.assert_not_called()
                 termination.assert_not_called()
 
+    def test_poweroff_waits_for_the_observed_child_without_reopening_its_image(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.buffer.read(1)'],
+                                 stdin=subprocess.PIPE) as child:
+            lifecycle = self.lifecycle(self.state(Path(directory)))
+            lifecycle.args = SimpleNamespace(force='false', stop_timeout='5')
+            record = {'pid': child.pid, 'identity': module.identity(child.pid)}
+            lifecycle.record = Mock(side_effect=[record])
+            lifecycle.begin_stop = Mock()
+
+            def poweroff(*args, **kwargs):
+                child.stdin.write(b'x')
+                child.stdin.flush()
+
+            lifecycle.step.side_effect = poweroff
+            with patch.object(lifecycle, 'stop_owned') as cleanup:
+                lifecycle.stop()
+            lifecycle.step.assert_called_once_with('poweroff', optional=True)
+            self.assertEqual(child.poll(), 0)
+            cleanup.assert_called_once()
+
     def test_partial_identity_pid_reuse_never_signals_unrelated_process(self):
         with tempfile.TemporaryDirectory() as directory:
             state = self.state(Path(directory))
@@ -277,10 +298,11 @@ class ProfileTests(unittest.TestCase):
         lifecycle = vm_lifecycle.Lifecycle(self.profile)
         with patch.object(lifecycle, 'record', return_value={'owned': True}), \
              patch.object(lifecycle, 'stop_owned') as stop, patch.object(lifecycle, 'step') as step, \
-             patch.object(vm_lifecycle.time, 'monotonic', side_effect=[100, 101]), \
+             patch.object(vm_lifecycle, 'process_target') as target, \
              patch.object(vm_lifecycle.time, 'sleep') as sleep:
             lifecycle.stop()
         step.assert_called_once_with('poweroff', optional=True)
+        target.return_value.__enter__.return_value.wait.assert_called_once_with(0)
         sleep.assert_not_called()
         stop.assert_called_once()
 

@@ -36,6 +36,97 @@ class DesktopProvisioningTests(unittest.TestCase):
         self.config = {'os': 'ubuntu', 'name': 'fixture', 'graphical': True, 'ssh_user': 'tester',
                        'access_key': str(key), 'appium': {'runtime_archive': str(runtime)}}
 
+    def native_profile(self, system='ubuntu', **extra):
+        config = {**self.config, 'os': system, **extra}
+        del config['appium']
+        self.data['platforms'] = {'Linux': {'packages': ['python3-tk', 'libfaketime']}, 'Windows': {}}
+        self.requirements.write_text(json.dumps(self.data))
+        return apply(config, self.requirements)
+
+    def test_native_desktop_seed_and_acceptance_without_java_or_appium(self):
+        for gpu in (True, False):
+            with self.subTest(gpu=gpu):
+                config = self.native_profile(qemu_runtime='virgl-whpx' if gpu else 'system')
+                seed = self.root / ('gpu' if gpu else 'xvfb')
+                prepare_seed(config, seed)
+                cloud = json.loads((seed / 'user-data').read_text().split('\n', 1)[1])
+                self.assertTrue({'libfaketime', 'python3-tk', 'python3-pyatspi'} <= set(cloud['packages']))
+                self.assertFalse(any('openjdk' in s for s in cloud['packages']))
+                with zipfile.ZipFile(seed / 'payload.zip') as archive:
+                    self.assertFalse(any('appium' in p or p.endswith('.cjs') for p in archive.namelist()))
+                    self.assertIn('desktop-session.sh', archive.namelist())
+                    self.assertEqual('verify-gpu.py' in archive.namelist(), gpu)
+                    self.assertEqual('desktop-autostart.desktop' in archive.namelist(), gpu)
+                    self.assertNotIn('java', json.loads(archive.read('runtime-requirements.json')))
+                    compile(archive.read('verify.py'), 'verify.py', 'exec')
+                    self.assertIn(b'if 0:', archive.read('verify.py'))
+
+    def test_native_configuration_rejects_runtime_requirements_it_cannot_provide(self):
+        config = dict(self.config)
+        del config['appium']
+        with self.assertRaisesRegex(ValueError, 'Appium'):
+            apply(config, self.requirements)
+        for field in ('classpath', 'environment'):
+            self.data['platforms']['Linux'] = {field: ['example']}
+            self.requirements.write_text(json.dumps(self.data))
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'archive'):
+                apply(config, self.requirements)
+
+    def test_display_helper_is_a_separate_checked_windows_input(self):
+        from guest_config import verify_inputs
+        helper = self.root / 'display.dll'
+        helper.write_bytes(b'prebuilt fixture')
+        (self.root / 'key').touch()
+        digest = hashlib.sha256(helper.read_bytes()).hexdigest()
+        config = self.native_profile('windows', installer_iso=str(helper), media_sha256=digest)
+        with self.assertRaisesRegex(ValueError, 'desktop_helper'):
+            verify_inputs(config)
+        config['desktop_helper'] = {'path': str(helper), 'sha256': digest}
+        verify_inputs(config)
+        files = payload(config)
+        self.assertEqual(files['desktop-helper.dll'], helper.read_bytes())
+        self.assertNotIn(b'appium', files['desktop-setup.ps1'])
+        helper.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            payload(config)
+
+    def test_native_desktop_receipt_cannot_silently_disappear_or_enable_appium(self):
+        from guest_reuse import installation_record, check_installation
+        config = self.native_profile(media_sha256='c' * 64)
+        (self.root / 'disk.qcow2').touch()
+        receipt = self.root / 'runtime-requirements.json'
+        record = config['runtime_requirements']
+        receipt.write_text(json.dumps(record))
+        (self.root / 'installation.json').write_text(json.dumps(installation_record(config, record)))
+        check_installation(config, self.root)
+        with self.assertRaisesRegex(ValueError, 'Incompatible'):
+            check_installation({**config, 'appium': {'sha256': 'b' * 64}}, self.root)
+        receipt.unlink()
+        with self.assertRaisesRegex(ValueError, 'Incompatible'):
+            check_installation(config, self.root)
+
+    def test_session_receipt_requires_unlocked_service_and_matching_live_processes(self):
+        import guest_desktop_session as session
+        ready = self.root / 'desktop-ready.json'
+        (self.root / 'desktop.json').write_text('{"width":1280,"height":800}')
+        evidence = {'pid': 41, 'start': '1', 'service': 42, 'service_start': '2', 'boot_id': 'fixture'}
+        with patch.object(session, 'ROOT', self.root), patch.object(session, 'READY', ready), \
+                patch.object(session, 'identity', return_value=evidence) as identity, \
+                patch.object(session, 'wait_unlocked', side_effect=TimeoutError) as unlock:
+            with self.assertRaises(TimeoutError):
+                session.publish(41, 42)
+            self.assertFalse(ready.exists())
+            unlock.side_effect = None
+            session.publish(41, 42)
+            session.verify()
+            identity.return_value = {**evidence, 'service_start': '3'}
+            with self.assertRaisesRegex(ValueError, 'Stale'):
+                session.verify()
+            session.clear(40)
+            self.assertTrue(ready.exists())
+            session.clear(41)
+            self.assertFalse(ready.exists())
+
     def test_requirements_select_platform_without_connection_or_provider_fields(self):
         result = apply(self.config, self.requirements)
         self.assertEqual(result['desktop']['packages'], ['openjdk-21-jre'])
@@ -142,7 +233,7 @@ class DesktopProvisioningTests(unittest.TestCase):
                'TEST_SYSTEMCTL_LOG': str(log)}
         subprocess.run(['/bin/sh', str(script)], env=env, check=True, capture_output=True)
         self.assertTrue((destination / 'verify-gpu.py').stat().st_mode & 0o004)
-        self.assertTrue((home / '.config/autostart/qemu-guests-appium.desktop').exists())
+        self.assertTrue((home / '.config/autostart/qemu-guests-desktop.desktop').exists())
         self.assertIn('disable --now qemu-guests-appium.service', log.read_text())
         self.assertNotIn('enable --now', log.read_text())
 
@@ -174,6 +265,28 @@ class DesktopProvisioningTests(unittest.TestCase):
             archive.writestr('runtime.json', json.dumps({'platform': platform, 'arch': arch,
                 'appium': '3.2.2', 'extensions': {'drivers': {'linux': '0.1.0'}, 'plugins': {}}}))
         return path
+
+    def test_windows_runtime_and_display_helper_can_be_prepared_separately(self):
+        from guest_config import verify_inputs
+        self.data['platforms']['Windows'] = {}
+        self.requirements.write_text(json.dumps(self.data))
+        path = self.runtime_fixture('win32')
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        config = apply({**self.config, 'os': 'windows', 'installer_iso': str(path),
+                        'media_sha256': digest, 'appium': {'runtime_archive': str(path),
+                                                          'sha256': digest}}, self.requirements)
+        (self.root / 'key').touch()
+        verify_runtime(path, config['runtime_requirements'], 'windows')
+        with self.assertRaisesRegex(ValueError, 'desktop_helper'):
+            verify_inputs(config)
+        helper = self.root / 'display.dll'
+        helper.write_bytes(b'display fixture')
+        verify_inputs({**config, 'desktop_helper': {'path': str(helper),
+                       'sha256': hashlib.sha256(helper.read_bytes()).hexdigest()}})
+        with zipfile.ZipFile(path, 'a') as z:
+            z.writestr('desktop-helper.dll', helper.read_bytes())
+        config['media_sha256'] = config['appium']['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+        verify_inputs(config)
 
     def test_runtime_target_accepts_supported_os_and_x64_pairs(self):
         for system, platform in [('ubuntu', 'linux'), ('windows', 'win32'), ('macos', 'darwin')]:
@@ -237,11 +350,11 @@ class DesktopProvisioningTests(unittest.TestCase):
         profile.write_text(json.dumps({**self.config, 'state_dir': str(state), 'ssh_port': 2240, 'qmp_port': 2241,
             'base_image': 'base.img', 'appium': {'runtime_archive': str(runtime), 'host_port': 24730, 'sha256': '0' * 64}}))
         with patch('whpx_runtime.prepare', side_effect=lambda config: config), \
-                patch.object(module, 'supervise') as supervise, \
+                patch.object(module, 'launch') as launch, \
                 patch.object(module.signal, 'signal'), \
                 patch.object(module, 'verify_inputs') as validate_install:
             module.main(['run', str(profile), '--requirements', str(self.requirements)])
-        self.assertFalse(supervise.call_args.args[2])
+        self.assertFalse(launch.call_args.args[2])
         validate_install.assert_not_called()
         self.assertEqual((recorded.read_bytes(), disk.read_bytes(), runtime.read_bytes()), before)
 
