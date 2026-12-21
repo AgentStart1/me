@@ -1,8 +1,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const vm = require('node:vm');
-const {encodePassword} = require('../templates/guests/macos-autologin.cjs.tpl');
+const path = require('node:path');
+const {encodePassword, prepare} = require('../templates/guests/macos-autologin.cjs.tpl');
 
 test('loginwindow credentials contain a terminated password and protect block-aligned inputs', () => {
     const key = Buffer.from([125, 137, 82, 35, 210, 188, 221, 234, 163, 185, 31]);
@@ -22,30 +22,14 @@ test('invalid credentials are rejected without returning encoded state', () => {
     assert.throws(() => encodePassword(Buffer.from('fixture\0trailing')), /nonempty/);
 });
 
-test('first-boot configuration cancels installer one-shot login before enabling persistent login', () => {
-    const calls = [];
-    const fakeModule = {exports: {}};
-    const requireMock = name => ({
-        'node:fs': {
-            readFileSync: () => Buffer.from('test-fixture'),
-            writeFileSync: (file, data, options) => assert.equal(options.mode, 0o600),
-            chownSync() {}, renameSync() {}, rmSync() {},
-        },
-        'node:path': require('node:path'),
-        'node:crypto': {randomUUID: () => 'fixture'},
-        'node:child_process': {spawnSync: (command, args) => {
-            calls.push([command, ...args]);
-            return {status: 0};
-        }},
-    })[name];
-    requireMock.main = fakeModule;
-    vm.runInNewContext(fs.readFileSync(require.resolve('../templates/guests/macos-autologin.cjs.tpl'), 'utf8'), {
-        require: requireMock, module: fakeModule, Buffer, __dirname: '/fixture',
-        process: {platform: 'darwin', getuid: () => 0, argv: ['node', 'helper', 'developer']},
-    });
-    assert.deepEqual(calls.filter(call => call[0] === '/usr/bin/defaults').map(call => call.slice(-3)), [
-        ['oneTimeAutoLogin', '-bool', 'false'],
-        ['autoLoginUser', '-string', 'developer'],
-        ['autoLoginUserScreenLocked', '-bool', 'false'],
-    ]);
+test('preparation writes only the private login file and refuses to replace it', t => {
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'macos-login-'));
+    t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+    const data = Buffer.from('test-fixture');
+    fs.writeFileSync(path.join(dir, 'account-password'), data);
+    prepare(dir);
+    const file = path.join(dir, 'login-data');
+    assert.deepEqual(fs.readFileSync(file), encodePassword(data));
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.throws(() => prepare(dir), {code: 'EEXIST'});
 });

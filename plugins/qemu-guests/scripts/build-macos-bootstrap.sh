@@ -16,6 +16,11 @@ chmod 755 "$staging/root" "$staging/root/opt" "$staging/root/opt/qemu-guests" "$
 ditto -xk "$payload" "$staging/root/opt/qemu-guests"
 mv "$staging/root/opt/qemu-guests/macos-firstboot.plist" "$staging/root/Library/LaunchDaemons/com.me.qemu-guests.firstboot.plist"
 chmod 644 "$staging/root/Library/LaunchDaemons/com.me.qemu-guests.firstboot.plist"
-chmod 600 "$staging/root/opt/qemu-guests/account-password"
+guest="$staging/root/opt/qemu-guests"
+chmod 755 "$guest"
+chmod 644 "$guest/verify-macos.sh"
+chmod 600 "$guest/account-password"
+# Use the reviewed builder-side helper, never execute a script supplied by the payload.
+node "$script_dir/../templates/guests/macos-autologin.cjs.tpl" "$guest"
 pkgbuild --root "$staging/root" --scripts "$staging/scripts" --identifier com.me.qemu-guests.bootstrap --version 1 --ownership recommended "$staging/component.pkg"
 productbuild --package "$staging/component.pkg" --identifier com.me.qemu-guests.bootstrap --version 1 "$output"

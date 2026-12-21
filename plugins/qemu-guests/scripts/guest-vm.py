@@ -106,11 +106,18 @@ def acceptance(config, home):
         return [v.replace('{state}', str(home)).replace('{ssh_port}', str(config['ssh_port']))
                 for v in config['acceptance']]
     if config['os'] == 'macos':
-        remote = '/bin/bash /opt/qemu-guests/verify-macos.sh'
+        # Older packages always installed Appium and ignore arguments.
+        remote = '/bin/bash /opt/qemu-guests/verify-macos.sh ' + ('1' if 'appium' in config else '0')
+        if 'appium' not in config:
+            remote = 'test -f /opt/qemu-guests/native-desktop && ' + remote
     elif config['os'] == 'ubuntu':
-        remote = ('sudo python3 /opt/qemu-guests/verify.py' if 'appium' in config
-                  or config.get('qemu_runtime') == 'virgl-whpx' else
-                  'test "$(dpkg --print-architecture)" = amd64 && /usr/bin/python3 -I -B -V')
+        checks = []
+        if 'appium' not in config:
+            checks.extend(['test "$(dpkg --print-architecture)" = amd64', '/usr/bin/python3 -I -B -V'])
+        if ('appium' in config or config.get('qemu_runtime') == 'virgl-whpx'
+                or (home / 'runtime-requirements.json').is_file()):
+            checks.append('sudo python3 /opt/qemu-guests/verify.py')
+        remote = ' && '.join(checks)
         if not (home / 'installed.json').exists():
             layer = home / guest_layers.LAYER
             if layer.exists():
@@ -208,11 +215,12 @@ def initialize(config, home):
     else:
         subprocess.run([image_tool, 'create', '-f', 'qcow2', str(home / 'disk.qcow2'), config['disk_size']], check=True)
     prepare_seed(config, home / 'seed')
-    if 'runtime_requirements' in config:
-        from initialization_snapshot import record_for
-        write_record(home / 'runtime-requirements.json', record_for(config))
+    from initialization_snapshot import record_for
+    initialization = record_for(config)
+    if initialization is not None:
+        write_record(home / 'runtime-requirements.json', initialization)
     write_record(home / guest_layers.BOOTSTRAP, {'disk': guest_layers.fingerprint(home / 'disk.qcow2')[:2]})
-    write_record(home / 'installation.json', installation_record(config))
+    write_record(home / 'installation.json', installation_record(config, initialization))
 
 
 def private_home(home, *, exclusive=False):
@@ -622,8 +630,6 @@ def main(argv=None):
             raise ValueError('--package requires run and Ubuntu')
         config['packages'] = args.package
     if args.requirements:
-        if 'appium' not in config:
-            raise ValueError('Desktop requirements need Appium. Use --package for native Ubuntu tests')
         from test_requirements import apply
         config = apply(config, args.requirements)
         if args.action == 'run':

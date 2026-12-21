@@ -274,6 +274,24 @@ class LayerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'identity or seed'):
             layers.check_disk(config, home)
 
+    def test_native_desktop_clones_keep_the_receipt_and_reject_a_runtime_switch(self):
+        self.config.update(graphical=True, qmp_port=38450)
+        record = {'sha256': 'c' * 64, 'desktop': {'width': 1280, 'height': 800, 'packages': []},
+                  'runtime': {}, 'hooks': {'host_prepare': [], 'guest_setup': []}}
+        write_record(self.home / 'runtime-requirements.json', record)
+        write_record(self.home / 'installation.json', installation_record(self.config, record))
+        registry.register(self.config, self.home)
+        source = self.publish()
+        clone = self.clone(source, qmp_port=38451)
+        home = Path(clone['state_dir'])
+        layers.check_installation(clone, home)
+        self.assertIn('/opt/qemu-guests/verify.py', vm.acceptance(clone, home)[-1])
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            self.clone(source, index=2, qmp_port=38452, appium={'sha256': 'f' * 64})
+        (home / 'runtime-requirements.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'Incompatible'):
+            layers.check_installation(clone, home)
+
     def test_clone_publication_never_reserves_a_partial_instance(self):
         source = self.publish()
 

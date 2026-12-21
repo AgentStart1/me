@@ -26,7 +26,7 @@ def load(path):
     data = json.loads(path.read_text(encoding='utf-8'))
     allowed = {'name', 'os', 'state_dir', 'qemu', 'qemu_img', 'memory', 'cpus',
                'disk_size', 'base_image', 'installer_iso', 'media_sha256', 'ssh_port',
-               'ssh_user', 'access_key', 'appium', 'qemu_args',
+               'ssh_user', 'access_key', 'appium', 'desktop_helper', 'qemu_args',
                'install_args', 'hardware_args', 'timeout', 'windows_image', 'seed_dir', 'acceptance',
                'graphical', 'qmp_port', 'macos', 'install_reboots', 'qemu_runtime', 'arch'}
     if not isinstance(data, dict) or set(data) - allowed:
@@ -56,13 +56,20 @@ def load(path):
             data[key] = str((path.parent / value).resolve() if not value.is_absolute() else value.resolve())
     if data.get('arch', 'x86_64') != 'x86_64':
         raise ValueError('Work guests currently support only arch=x86_64')
-    if 'appium' not in data and (data['os'] != 'ubuntu' or runtime == 'virgl-whpx'):
-        raise ValueError('This guest requires an Appium runtime')
+    if 'desktop_helper' in data:
+        helper = data['desktop_helper']
+        if (data['os'] != 'windows' or not isinstance(helper, dict) or set(helper) != {'path', 'sha256'}
+                or not isinstance(helper['path'], str) or not helper['path']
+                or not isinstance(helper['sha256'], str) or not re.fullmatch('[0-9a-fA-F]{64}', helper['sha256'])):
+            raise ValueError('desktop_helper requires Windows and a path and sha256')
+        helper['path'] = str((path.parent / Path(helper['path']).expanduser()).resolve())
     appium_port = None
     if 'appium' in data:
         appium = data['appium']
         if not isinstance(appium, dict) or set(appium) != {'host_port', 'runtime_archive', 'sha256'}:
             raise ValueError('appium requires host_port, runtime_archive and sha256')
+        if not isinstance(appium['sha256'], str) or not appium['sha256']:
+            raise ValueError('Appium profiles require a runtime checksum')
         integer(appium['host_port'], 'appium.host_port', 1024, 65535)
         archive = Path(appium['runtime_archive']).expanduser()
         appium['runtime_archive'] = str((path.parent / archive).resolve() if not archive.is_absolute() else archive.resolve())
@@ -135,19 +142,33 @@ def verify_inputs(config):
             raise ValueError(f'Missing {key}')
     if not Path(config['access_key'] + '.pub').is_file():
         raise ValueError('Missing access public key')
+    from initialization_snapshot import record_for
+    requirements = record_for(config)
+    if requirements is not None:
+        from guest_packages import check_additions
+        from test_requirements import check_profile
+        check_profile(config, requirements)
+        check_additions(requirements['desktop']['packages'])
+        if config['os'] == 'windows' and 'appium' not in config and 'desktop_helper' not in config:
+            raise ValueError('Prepare a Windows desktop_helper on the host for custom geometry')
+    if 'desktop_helper' in config:
+        if requirements is None:
+            raise ValueError('desktop_helper requires --requirements with the desired desktop geometry')
+        helper = config['desktop_helper']
+        check_digest(helper['path'], helper['sha256'], 'Windows desktop helper')
     if 'appium' in config:
-        check_digest(config['appium']['runtime_archive'], config['appium']['sha256'], 'Appium runtime')
+        archive = config['appium']['runtime_archive']
+        check_digest(archive, config['appium']['sha256'], 'Appium runtime')
         from test_requirements import verify_runtime, verify_runtime_target
-        if 'runtime_requirements' in config:
-            from initialization_snapshot import record_for
-            requirements = record_for(config)
-            from guest_packages import check_additions
-            check_additions(requirements['desktop']['packages'])
-            verify_runtime(config['appium']['runtime_archive'], requirements, config['os'])
+        if requirements is not None:
+            verify_runtime(archive, requirements, config['os'])
+            if config['os'] == 'windows' and 'desktop_helper' not in config:
+                from zipfile import ZipFile
+                with ZipFile(archive) as package:
+                    if 'desktop-helper.dll' not in package.namelist():
+                        raise ValueError('Provide desktop_helper or prepare the desktop helper in the archive')
         else:
-            verify_runtime_target(config['appium']['runtime_archive'], config['os'])
-    elif 'runtime_requirements' in config:
-        raise ValueError('Appium desktop requirements require a prepared Appium runtime')
+            verify_runtime_target(archive, config['os'])
     media = config.get('base_image') or config.get('installer_iso')
     expected = config.get('media_sha256', '')
     if not media or not re.fullmatch('[a-fA-F0-9]{64}', expected):

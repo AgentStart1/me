@@ -29,7 +29,17 @@ chown '{{USER}}:staff' "$prefs.plist"
 defaults write /Library/Preferences/com.apple.keyboardtype keyboardtype -dict-add '1-1575-0' -int 40
 bash bootstrap.sh
 /usr/bin/fdesetup status | grep -Fx 'FileVault is Off.' >/dev/null
-./appium/node macos-autologin.cjs '{{USER}}'
+# The package builder prepared login-data. Never emit either account file in logs.
+/usr/bin/dscl . -authonly '{{USER}}' "$(cat account-password)" >/dev/null 2>&1
+test -s login-data
+temporary=$(mktemp /etc/.kcpassword.XXXXXXXX)
+trap 'rm -f "$temporary"' EXIT
+install -m 600 -o root -g wheel login-data "$temporary"
+mv -f "$temporary" /etc/kcpassword
+trap - EXIT
+defaults write /Library/Preferences/com.apple.loginwindow oneTimeAutoLogin -bool false
+defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string '{{USER}}'
+defaults write /Library/Preferences/com.apple.loginwindow autoLoginUserScreenLocked -bool false
 [ -s /etc/kcpassword ]
 [ "$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser)" = '{{USER}}' ]
 /usr/bin/pmset -a sleep 0 displaysleep 0
@@ -41,5 +51,5 @@ bash bootstrap.sh
 # https://github.com/jamf/Setup-Manager/discussions/96
 rm -f /var/db/.AppleSetupTermsOfService
 touch /var/db/.AppleSetupDone /var/db/qemu-guests-ready
-rm -f account-password
+rm -f account-password login-data
 /sbin/shutdown -r now

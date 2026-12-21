@@ -4,7 +4,7 @@
 
 ## 安装与介质
 
-Intel macOS 使用已准备的 Apple 安装介质和 bootstrap product package：通过有限 OCR 等待 Recovery，键盘自动化打开 Terminal，挂载脚本对显式配置的空客户机磁盘调用 `startosinstall`（选择序列号时按序列号匹配）。包的 postinstall 钩子只在运行中的目标上显式加载首次启动任务。首次启动配置用户、已有 SSH 访问组成员关系、用户设置偏好及 Appium 用户级 LaunchAgent，将标准仿真 USB 键盘预设为 ANSI，在启用持久自动登录前清除安装器一次性自动登录标记，然后重启。使用 macOS 准备脚本构建私有 product package 和 ISO。不声称支持 Apple Silicon IPSW 或任意版本。自定义系统仍需明确自动化与验收。不以点击安装器替代无人值守安装，准确报告缺失前提。
+Intel macOS 使用已准备的 Apple 安装介质和 bootstrap product package：通过有限 OCR 等待 Recovery，键盘自动化打开 Terminal，挂载脚本对显式配置的空客户机磁盘调用 `startosinstall`（选择序列号时按序列号匹配）。包的 postinstall 钩子只在运行中的目标上显式加载首次启动任务。首次启动配置用户、已有 SSH 访问组成员关系、用户设置偏好及可选的 Appium 用户级 LaunchAgent，将标准仿真 USB 键盘预设为 ANSI，在启用持久自动登录前清除安装器一次性自动登录标记，然后重启。使用 macOS 准备脚本构建私有 product package 和 ISO。不声称支持 Apple Silicon IPSW 或任意版本。自定义系统仍需明确自动化与验收。不以点击安装器替代无人值守安装，准确报告缺失前提。
 
 Windows 可通过 OpenCore macrecovery 工具下载 Apple Recovery 镜像，并对照 Apple 签名 chunklist 验证；下载 Recovery 不要求已有 Mac。须区分 Recovery 下载与当前适配器所需的完整安装应用、ISO 及私有 product package。Windows 示例显式选择 WHPX；Linux 使用 `profiles/macos-kvm.json` 的系统运行时和 KVM。CPU 参数和私有 OpenCore、固件仍依具体版本而定。
 
@@ -14,7 +14,7 @@ Linux/KVM 的准备边界见 README 的 [Linux KVM 上的 Intel macOS](../../../
 
 使用 GPT 安装磁盘（准备工具中的 GPTSPUD），以只读 USB 挂载；不能把分区 Apple 镜像当作 ISO9660 光盘。配置 OpenCore 自动引导安装器或目标，并隐藏自身 EFI 条目。解析 startosinstall 的实际 Recovery 挂载路径及明确为空的目标盘；优先使用配置的 QEMU 磁盘序列号，因为 BSD 磁盘号可能随启动改变。宿主机 OCR 使用固定版本 Pillow 放大帧，再严格匹配提示。Windows 生成的 Shell seed 必须保留 LF。
 
-首次启动要求 FileVault 关闭，以仅 root 可读权限发布专用账户 loginwindow 凭据，安装 Appium LaunchAgent 后重启。不得为满足配置而关闭加密。验收必须确认认证后的 SSH、预期控制台用户、其已加载 Appium 服务及就绪回环端点。交接标记不等于安装成功；保留并调查失败，不重复破坏性命令。
+首次启动要求 FileVault 关闭，以仅 root 可读权限发布专用账户 loginwindow 凭据，按配置安装可选的 Appium LaunchAgent 后重启。不得为满足配置而关闭加密。验收必须确认认证后的 SSH 和预期控制台用户。启用 Appium 时另查服务及回环端点。Mac2 专项流程需要 Appium。准备 Mac 使用 Node 构建自动登录数据，客户机自动登录独立于 Appium。交接标记不等于安装成功；保留并调查失败，不重复破坏性命令。
 
 Sequoia 中，即使存在 `.AppleSetupDone` 和持久自动登录，遗留的 `/var/db/.AppleSetupTermsOfService` cookie 仍可能强制打开条款页。首次启动模板对已使用 `--agreetolicense` 的安装清除此独立 cookie。不以点击条款页替代在独立空磁盘上验证修正后的 bootstrap。
 

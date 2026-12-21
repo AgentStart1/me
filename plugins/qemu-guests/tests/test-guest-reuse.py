@@ -420,7 +420,7 @@ class ReuseTests(unittest.TestCase):
         self.assertIn('dpkg --print-architecture', vm.acceptance(native, self.home)[-1])
         with self.assertRaisesRegex(ValueError, 'Incompatible'):
             reuse.check_installation(native, self.home)
-        for change in [{'os': 'windows'}, {'qemu_runtime': 'virgl-whpx'}, {'arch': 'aarch64'}]:
+        for change in [{'os': 'windows'}, {'arch': 'aarch64'}]:
             self.profile.write_text(json.dumps({**self.config, **change}))
             with self.assertRaises(ValueError):
                 guest_config.load(self.profile)

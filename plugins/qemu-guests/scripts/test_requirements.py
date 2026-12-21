@@ -8,6 +8,26 @@ from guest_desktop import validate
 from initialization_snapshot import InitializationSnapshot
 
 
+def validate_appium(appium):
+    if (not isinstance(appium, dict) or set(appium) != {'version', 'drivers', 'plugins'}
+            or not isinstance(appium['version'], str) or not appium['version']):
+        raise ValueError('Declare the Appium version, drivers and plugins')
+    for kind in ('drivers', 'plugins'):
+        if not isinstance(appium[kind], dict) or any(not isinstance(k, str) or not isinstance(v, str)
+                                                     for k, v in appium[kind].items()):
+            raise ValueError('Appium extensions require name/version mappings')
+
+
+def check_profile(config, record):
+    runtime = record['runtime']
+    if 'appium' in config:
+        return
+    if 'appium' in runtime or any(runtime.get(k) for k in ('environment', 'classpath')) or any(record['hooks'].values()):
+        raise ValueError('Incompatible profile: requested Appium or archive-backed hooks/assets require an Appium profile')
+    if 'java' in runtime and config['os'] != 'ubuntu':
+        raise ValueError('Windows Java requirements need a prepared runtime')
+
+
 def capture(path, system):
     path = Path(path).resolve()
     contents = path.read_bytes()
@@ -15,19 +35,17 @@ def capture(path, system):
     if not isinstance(data, dict) or set(data) != {'version', 'desktop', 'platforms'} or type(data['version']) is not int or data['version'] != 1:
         raise ValueError('Runtime requirements need version:1, desktop and platforms')
     platform = {'ubuntu': 'Linux', 'windows': 'Windows'}.get(system)
+    if not isinstance(data['desktop'], dict) or not isinstance(data['platforms'], dict):
+        raise ValueError('Expected desktop and platforms objects')
     if platform is None or platform not in data['platforms']:
         raise ValueError('Runtime requirements do not support the selected guest platform')
     requirements = data['platforms'][platform]
     if not isinstance(requirements, dict) or set(requirements) - {'appium', 'java', 'packages', 'environment', 'classpath', 'hooks'}:
         raise ValueError('Unknown runtime requirement fields')
-    if type(requirements.get('java')) is not int or requirements['java'] < 17:
-        raise ValueError('Declare the required Java major version')
-    appium = requirements.get('appium', {})
-    if not isinstance(appium, dict) or set(appium) != {'version', 'drivers', 'plugins'} or not isinstance(appium['version'], str):
-        raise ValueError('Declare the Appium version, drivers and plugins')
-    for kind in ['drivers', 'plugins']:
-        if not isinstance(appium[kind], dict) or any(not isinstance(k, str) or not isinstance(v, str) for k,v in appium[kind].items()):
-            raise ValueError('Appium extensions require name/version mappings')
+    if 'java' in requirements and (type(requirements['java']) is not int or requirements['java'] < 17):
+        raise ValueError('Declare a supported Java major version')
+    if 'appium' in requirements:
+        validate_appium(requirements['appium'])
     for field in ['environment', 'classpath']:
         values = requirements.get(field, [])
         if not isinstance(values, list) or any(not isinstance(v, str) for v in values):
@@ -62,6 +80,7 @@ def apply(config, path):
     requirements = snapshot.record()
     if not config['graphical']:
         raise ValueError('Desktop runtime requirements require a graphical guest')
+    check_profile(config, requirements)
     result['desktop'] = requirements['desktop']
     result['runtime_requirements'] = requirements
     result['initialization_snapshot'] = snapshot
@@ -83,15 +102,15 @@ def verify_runtime(archive_path, requirements, system):
     with zipfile.ZipFile(archive_path) as archive:
         manifest = json.loads(archive.read('runtime.json'))
         _verify_target(manifest, system)
-        if manifest['appium'] != requirements['runtime']['appium']['version']:
-            raise ValueError('Prepared runtime does not match the project Appium version')
-        inventory = manifest.get('extensions', {})
-        for kind in ['drivers', 'plugins']:
-            for name, version in requirements['runtime']['appium'][kind].items():
-                if inventory.get(kind, {}).get(name) != version:
-                    raise ValueError('Prepared runtime is missing a required Appium extension/version')
-        if requirements['desktop'] and manifest['platform'] == 'win32' and 'desktop-helper.dll' not in archive.namelist():
-            raise ValueError('Prepare the desktop helper on the host')
+        requested = requirements['runtime'].get('appium')
+        if requested is not None:
+            if manifest['appium'] != requested['version']:
+                raise ValueError('Prepared runtime does not match the project Appium version')
+            inventory = manifest.get('extensions', {})
+            for kind in ('drivers', 'plugins'):
+                for name, version in requested[kind].items():
+                    if inventory.get(kind, {}).get(name) != version:
+                        raise ValueError('Prepared runtime is missing a required Appium extension/version')
         for name in requirements['runtime'].get('environment', []):
             if name not in manifest.get('environment', {}):
                 raise ValueError('Prepared runtime is missing a required environment dependency')

@@ -50,7 +50,9 @@ def publish(config, root, prepare, private_home):
         for field in ('media_sha256', 'appium_sha256'):
             if isinstance(installed.get(field), str):
                 installed[field] = installed[field].lower()
-        if installed != installation_record(config):
+        requirements = home / 'runtime-requirements.json'
+        initialization = json.loads(requirements.read_text(encoding='utf-8')) if requirements.exists() else None
+        if installed != installation_record(config, initialization):
             raise ValueError('Template requires a complete installation receipt, including the original runtime')
         destination = root.expanduser().resolve() / uuid.uuid4().hex
         private_home(destination, exclusive=True)
@@ -71,9 +73,8 @@ def publish(config, root, prepare, private_home):
                   'user': config['ssh_user'], 'source_name': config['name'],
                   'source_ports': sorted(registry.ports(config))}
         layers.check_base(record, template=True)
-        requirements = home / 'runtime-requirements.json'
-        if requirements.exists():
-            record['requirements'] = json.loads(requirements.read_text(encoding='utf-8'))
+        if initialization is not None:
+            record['requirements'] = initialization
         if lease.check_scope(home) is not None:
             raise RuntimeError('Dedicated scope changed before template publication')
         write_record(destination / 'template.json', record)
@@ -122,7 +123,7 @@ def clone(config, template, specialize, private_home):
     layers._file(path)
     source = json.loads(path.read_text(encoding='utf-8'))
     base = layers.check_base(source, template=True, full=True)
-    if (base.parent != template or source['installation'] != installation_record(config)
+    if (base.parent != template or source['installation'] != installation_record(config, source.get('requirements'))
             or source['user'] != config['ssh_user']):
         raise ValueError('Template does not match this installation, platform or test account')
     size = config['disk_size']

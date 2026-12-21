@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in real guest acceptance: concurrent QEMU, authenticated Appium readiness and graphical screens."""
+"""Opt-in real guest acceptance: concurrent QEMU, configured guest acceptance and graphical screens."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import argparse
@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from guest_config import load
 
 from guest_registry import entries, state
+from guest_reuse import acceptance_summary, check_installation
 from guest_screen import capture
 
 
@@ -28,14 +29,15 @@ def verify(config):
     phase, record = state(item)
     if phase != 'ready':
         raise RuntimeError('Guest is not verified ready: ' + config['name'])
+    check_installation(config, Path(config['state_dir']))
     result = subprocess.run(vm.acceptance(config, Path(config['state_dir'])), capture_output=True, timeout=15)
     if result.returncode:
-        raise RuntimeError('Guest SSH/Appium acceptance failed: ' + config['name'])
+        raise RuntimeError('Guest acceptance failed: ' + config['name'])
     frame_bytes = len(base64.b64decode(capture(item['id'])['data'])) if config['graphical'] else None
     if state(item)[0] != 'ready':
         raise RuntimeError('Guest stopped during acceptance')
     return {'name': config['name'], 'os': config['os'], 'graphical': config['graphical'], 'pid': record['pid'],
-            'appiumReady': True, 'screenPngBytes': frame_bytes}
+            **acceptance_summary(config), 'screenPngBytes': frame_bytes}
 
 
 def main():
@@ -56,7 +58,7 @@ def main():
         raise RuntimeError('Guests do not have independent QEMU processes')
     args.report.write_text(json.dumps({'observedAt': datetime.now(timezone.utc).isoformat(),
                                       'concurrent': True, 'guests': results}, indent=2) + '\n')
-    print('PASS: concurrent work guests, authenticated Appium readiness and graphical screen capture')
+    print('PASS: concurrent work guests, configured guest acceptance and graphical screen capture')
 
 
 if __name__ == '__main__':

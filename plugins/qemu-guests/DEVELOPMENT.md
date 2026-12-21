@@ -130,13 +130,13 @@ Windows Docker CLI 代理通过虚拟机 Go 测试与原生构建，并构建 Li
 
 安装 `scripts/requirements-guests.txt`，再运行 `python tests/test-work-guests.py`。套件检查 Ubuntu／Windows 介质生成、拒绝校验和不符、转发、不完整磁盘保留及重复会话互斥。安装原生 QEMU 后，可并发运行两个暂停的 QEMU 实例，验证独立停止和清理。该进程冒烟中的受控验收不能证明操作系统安装成功。实际 OS 和 Docker／Testcontainers 验收需要相应镜像、后端、目标代理和适配器配置。
 
-默认验收检查认证后的 SSH 与客户机会话中的 Appium 服务，Ubuntu 还检查 cloud-init 完成；原生应用 UI 另行验收。自定义适配器自行负责安装和验收。状态 MCP App 还读取工作虚拟机注册表，暴露独立的仅应用可用 PNG 捕获工具。所有生成文件必须放在私有状态目录，绝不写入本仓库。后端改名后保留旧存储路径。显式代理 target 写入 OS／架构子目录，保留用户级构建租约。
+默认验收检查认证后的 SSH、已配置的桌面及可选的 Appium 服务，Ubuntu 首次启动还检查 cloud-init 完成；原生应用 UI 另行验收。自定义适配器自行负责安装和验收。状态 MCP App 还读取工作虚拟机注册表，暴露独立的仅应用可用 PNG 捕获工具。所有生成文件必须放在私有状态目录，绝不写入本仓库。后端改名后保留旧存储路径。显式代理 target 写入 OS／架构子目录，保留用户级构建租约。
 
 ## 图形虚拟机与 macOS 安装
 
 `guest_registry.py` 为每个规范化状态目录保存一个原子公开描述符。状态检查按需核实 QEMU 身份和私有控制通道，旧版实例仍需核实原监督进程。`guest_screen.py` 只解析已注册 ID，在有界 PNG 捕获前检查 QMP 监听器归属，成功或失败都删除私有临时文件。`ScreenHost` 独立于渲染管理选择、轮询、可见性和迟到结果拒绝。面板不提供远程 HTTP／VNC 服务器或输入工具。
 
-运行 `python tests/test-guest-panel.py`、`npm test --prefix ui`、`npm run build --prefix ui` 和已有状态协议／浏览器套件。原生测试执行实际暂停 QEMU 的屏幕捕获与清理，浏览器测试检查虚拟机行、无头屏幕入口抑制和帧轮询。`tests/validate-work-guests.py --profile /path/ubuntu.json --profile /path/windows.json --report /private/report.json` 是按需真实验收：要求独立虚拟机已就绪，并发构建虚拟机本地 Docker context，验证回环 API 与已发布 HTTP，捕获图形屏幕，只移除自己标记的容器和镜像。所有虚拟机共享同一守护进程，因此发布端口须不同。
+运行 `python tests/test-guest-panel.py`、`npm test --prefix ui`、`npm run build --prefix ui` 和已有状态协议／浏览器套件。原生测试执行实际暂停 QEMU 的屏幕捕获与清理，浏览器测试检查虚拟机行、无头屏幕入口抑制和帧轮询。`tests/validate-work-guests.py --profile /path/ubuntu.json --profile /path/windows.json --report /private/report.json` 用于按需验证多台工作机，分别检查已注册状态、安装配置、验收命令和图形屏幕。成功时记录 `guestReady`，仅内置验收实际检查过 Appium 时将 `appiumReady` 写为 true，否则为 null。
 
 macOS 准备在一台准备用 Mac 上使用 Apple 工具。`macos_install.py` 运行时控制器仅在有界 OCR 后打开 Recovery 终端，发送固定 seed 脚本路径。持久交接标记防止破坏性重试；seed 脚本拒绝已分区目标磁盘。产品包 payload 通过首次启动 LaunchDaemon 配置账户、SSH 和 Appium 用户级 LaunchAgent。测试验证生成脚本与控制事件；实际安装器兼容性须使用匹配固件和介质检查。缺少准备用 Mac 时，准备脚本及安装包尚未在 macOS 执行，不能仅凭渲染测试就声称已安装或验证。
 
@@ -186,7 +186,7 @@ Windows 11 build 26200 配合 QEMU 11.0.1／WHPX，并发运行三个独立工�
 python tests/validate-whpx-reboots.py --profile C:/private/windows.json --report C:/private/reboots.json
 ```
 
-它检查本轮 QEMU 原生身份和 QMP 监听器，比较三次 `shutdown /r` 请求前后的 Windows 启动时间，拒绝暂停或替换的 QEMU，每次重启后确认四逻辑处理器，并在同一轮期限内等待虚拟机 Appium 验收。仅 SSH 可用不能证明交互式 Appium 已启动；失败轮次不重启。报告放在仓库外。并发构建和发布端口验收另行运行 `validate-work-guests.py`。
+它检查本轮 QEMU 原生身份和 QMP 监听器，比较三次 `shutdown /r` 请求前后的 Windows 启动时间，拒绝暂停或替换的 QEMU，每次重启后确认四逻辑处理器，并在同一轮期限内等待内置 Windows 验收。按配置检查桌面和 Appium。失败后停止下一轮，报告放在仓库外。
 
 真实状态面板验证要求至少两个图形和一个无头虚拟机就绪，再运行：
 
@@ -254,7 +254,7 @@ macOS 首次启动通过认证后的原子 root 专用 kcpassword 文件和 logi
 
 完整 createinstallmedia 输出必须使用 GPTSPUD，不能使用旧 Apple Partition Map。安装器作为只读 USB 磁盘连接，OpenCore 保留为启动器。按文档使用 `.contentVisibility` 隐藏 OpenCore 自身条目，否则选择器可能反复启动自己。Recovery 可能在 `/Volumes/Image Volume` 暴露安装器，应根据真实启动布局验证配置的应用路径和空目标盘。主机 OCR 在严格匹配 shell 提示符前放大帧（requirements-guests.txt 固定 Pillow）。生成 seed 脚本始终使用 LF，包括 Windows。交接前被中断的 UI 状态在新 QEMU 进程重置，破坏性交接标记则持久保留。live-panel 验证器接受一个图形虚拟机；只有提供相应虚拟机才报告切换／无头覆盖。禁止 TCG 时，其原生 Windows 屏幕回归使用 QEMU_TEST_ACCEL=whpx。
 
-测试的首次启动 daemon 中，sysadminctl -autologin 返回零，却报告 SACSetAutoLoginPassword error:22，且未生成 /etc/kcpassword。它要求 console SessionAgent，不能作为无人值守凭据发布者。Node 辅助程序认证生成账户，以 0600 权限原子写入兼容 loginwindow、NUL 结尾并填充的凭据，清除安装器 oneTimeAutoLogin 标志，设置账户／解锁偏好，删除临时明文文件。保留该安装器标志会让 loginwindow 在首次登录后删除 autoLoginUser 和 kcpassword，因此仅首次启动成功不够，必须验证 bootstrap 重启后仍能自动登录。Microsoft 的 [macOS 用户资源](https://github.com/microsoft/macos-cookbook/blob/master/resources/macos_user.rb)使用同一 root 专用 loginwindow 凭据约定。实际 GUI 会话／Appium 验收仍是必需步骤。
+测试的首次启动 daemon 中，sysadminctl -autologin 返回零，却报告 SACSetAutoLoginPassword error:22，且未生成 /etc/kcpassword。它要求 console SessionAgent，不能作为无人值守凭据发布者。准备 Mac 使用 Node 生成私有登录数据。首次启动脚本验证账户，以 0600 权限原子写入兼容 loginwindow、NUL 结尾并填充的凭据，清除安装器 oneTimeAutoLogin 标志，设置账户／解锁偏好，删除临时明文文件。保留该安装器标志会让 loginwindow 在首次登录后删除 autoLoginUser 和 kcpassword，因此仅首次启动成功不够，必须验证 bootstrap 重启后仍能自动登录。Microsoft 的 [macOS 用户资源](https://github.com/microsoft/macos-cookbook/blob/master/resources/macos_user.rb)使用同一 root 专用 loginwindow 凭据约定。验收实际 GUI 会话。启用 Appium 时还须验收其服务。
 
 无人值守 Recovery 选盘优先使用 macos.target_disk=serial:work-target，并在 QEMU 目标设备设置同一 serial。有界 IORegistry 解析器按该 serial 恰好选出一个完整 BSD 磁盘；零个或多个匹配都在擦除前失败。已有整盘与非空分区检查继续适用。旧 /dev/diskN 选择器仍为显式选项，但要求枚举稳定。解析器测试覆盖重排／外来磁盘、ATA serial 填充和目标缺失／歧义。
 
@@ -435,7 +435,7 @@ python scripts/virgl_runtime.py --msys2-root C:/msys64 --jobs 8
 
 可选 `--cache-dir`、`--qemu-archive` 和 `--virgl-archive` 选择私有存储和已下载固定归档。profile 启动需要其他缓存（包括含空格的 home 路径）时设置 `QEMU_VIRGL_CACHE`；显式构建与虚拟机命令须用同一缓存。MSYS2 安装所需 UCRT64 编译器、Meson、Ninja、SDL2 和 libepoxy。不替换系统 QEMU。验证要求仅 WHPX、VirGL 设备、隐藏 SDL 选项，以及每个随包文件哈希匹配。枚举加速器或设备不能证明真实 GPU 渲染。
 
-`guest_seed.py` 在共享桌面会话模板中选择显示配置片段。GPU 片段继承 LightDM 的 DISPLAY／XAUTHORITY，默认片段仍管理 Xvfb／Openbox。GPU 自启动使用私有 D-Bus 会话和已有临时解锁 keyring。`guest_gpu.py` 拒绝软件渲染器和尺寸不符，再发布 boot ID 与会话 PID／启动时间 receipt。验收检查当前 receipt，以及已有 Java、桌面和 Appium 要求。安装记录包含 GPU 后端，防止仅改 profile 就采用软件渲染磁盘。首次验收仍要求 cloud-init 完成；已记录安装成功后，冷启动保留桌面检查，不再要求一次性 NoCloud seed 持续连接。
+`guest_seed.py` 在共享桌面会话模板中选择显示配置片段。GPU 片段继承 LightDM 的 DISPLAY／XAUTHORITY，默认片段仍管理 Xvfb／Openbox。GPU 自启动使用私有 D-Bus 会话和已有临时解锁 keyring。`guest_gpu.py` 拒绝软件渲染器和尺寸不符，再发布 boot ID 与会话 PID／启动时间 receipt。验收核对启动标识、会话进程及启动时间，并按声明检查 Java 和 Appium。安装记录包含 GPU 后端，防止仅改 profile 就采用软件渲染磁盘。首次验收仍要求 cloud-init 完成；已记录安装成功后，冷启动保留桌面检查，不再要求一次性 NoCloud seed 持续连接。
 
 不启动任何虚拟机，运行隔离回归：
 
@@ -447,7 +447,7 @@ python tests/test-guest-panel.py
 python tests/test-work-guests.py
 ```
 
-原生验收必须使用全新状态目录、构建出的受管理运行时，以及未改动使用项目的运行时要求。要求硬件 renderer 输出、实际渲染颜色回读、原生 Appium source／input 与截图，之后正常关机／冷启动，再运行未改动业务套件。日志、介质、profile 和账户数据保持私有。原生 Appium 截图支持仍由项目正常驱动负责。
+原生验收必须使用全新状态目录、构建出的受管理运行时，以及未改动使用项目的运行时要求。要求硬件 renderer 输出、实际渲染颜色回读、所选原生或 Appium 接口的输入与截图，之后正常关机／冷启动，再运行未改动业务套件。日志、介质、profile 和账户数据保持私有。原生 Appium 截图支持仍由项目正常驱动负责。
 
 `patches/qemu-11.1.2-sdl-gl-snapshot.patch` 为没有 CPU surface 的 console，在 QMP screendump 添加可选 SDL GL 快照回调。PNG 编码可能 yield 前，在主线程将当前 scanout 读入自行管理的 pixman 镜像。回读按需执行，完成裁剪／方向转换，并恢复 SDL context、读取 framebuffer／buffer 和 pixel-pack 状态。读取失败绝不发布图像。已有 CPU-surface 捕获保留原路径。补丁进入 recipe，旧运行时不能复用于面板捕获。
 

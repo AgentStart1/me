@@ -676,7 +676,7 @@ class PreparationTests(unittest.TestCase):
                 owner.checkpoint()
 
         with patch.object(sys, 'argv', ['macos-desktop.py', 'verify', 'guest.json', '--plan', 'plan.json']):
-            with patch.object(self.module, 'guest_config'), patch.object(self.module, 'desktop_plan'):
+            with patch.object(self.module, 'guest_config', return_value={'appium': {}}), patch.object(self.module, 'desktop_plan'):
                 with patch.object(self.module, 'run', side_effect=operation):
                     with patch.object(self.module, 'report_cleanup'):
                         self.assertEqual(self.module.main(), 130)

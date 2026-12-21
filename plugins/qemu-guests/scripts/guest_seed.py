@@ -1,5 +1,6 @@
-"""Render private unattended installation media for Appium test guests."""
+"""Render private unattended installation media for work guests."""
 import base64
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -29,63 +30,103 @@ def public_access_key(config):
     return ' '.join(public[:2])
 
 
-def payload(config):
-    windows = config['os'] == 'windows'
-    # Templates are program text; values here are validated identifiers/integers
-    # or JSON/base64 strings rather than shell-interpolated user configuration.
+def appium_files(config, values):
+    """Only this component supplies Node, runtime extensions and Appium startup."""
+    if 'appium' not in config:
+        return {}
     files = {'appium-runtime.zip': Path(config['appium']['runtime_archive']).read_bytes(),
              'appium-run.cjs': render('appium-run.cjs.tpl', {}).encode(),
              'relocate-runtime.cjs': render('relocate-runtime.cjs.tpl', {}).encode()}
-    public_key = public_access_key(config)
-    values = {'USER': config['ssh_user'], 'PUBLIC_KEY': public_key}
+    system = config['os']
+    if system == 'windows':
+        files['appium.ps1'] = render('appium.ps1.tpl', values).encode()
+    elif system == 'macos':
+        files['appium.plist'] = render('appium.plist.tpl', values).encode()
+    else:
+        files['appium.service'] = render('appium.service.tpl', values).encode()
+        if system == 'custom':
+            files['appium.plist'] = render('appium.plist.tpl', values).encode()
+    requirements = record_for(config)
+    if requirements is not None:
+        snapshot = config.get('initialization_snapshot')
+        if snapshot is None and requirements['hooks']['guest_setup']:
+            raise ValueError('Guest scripts require an initialization snapshot; supply project requirements')
+        if snapshot is not None:
+            files.update(snapshot.guest_files)
+        files['setup-hooks.json'] = snapshot.guest_hooks_json if snapshot is not None else b'[]'
+        files['run-setup-hooks.cjs'] = render('run-setup-hooks.cjs.tpl', {}).encode()
+    return files
+
+
+def desktop_files(config, values):
     requirements = record_for(config)
     desktop = requirements['desktop'] if requirements is not None else config.get('desktop')
-    if desktop is not None:
-        files['desktop.json'] = json.dumps(desktop).encode()
-        if requirements is not None:
-            files['runtime-requirements.json'] = json.dumps(requirements['runtime']).encode()
-            snapshot = config.get('initialization_snapshot')
-            if snapshot is None and requirements['hooks']['guest_setup']:
-                raise ValueError('Guest scripts require an initialization snapshot; supply project requirements')
-            if snapshot is not None:
-                files.update(snapshot.guest_files)
-            files['setup-hooks.json'] = snapshot.guest_hooks_json if snapshot is not None else b'[]'
-            files['run-setup-hooks.cjs'] = render('run-setup-hooks.cjs.tpl', {}).encode()
-        geometry = {'WIDTH': desktop['width'], 'HEIGHT': desktop['height']}
-        gpu = config.get('qemu_runtime') == 'virgl-whpx'
-        display = render('desktop-display-' + ('virgl' if gpu else 'xvfb') + '.sh.tpl', geometry)
-        files['desktop-session.sh'] = render('desktop-session.sh.tpl', {
-            **geometry, 'DISPLAY_SETUP': display}).encode()
-        if gpu:
-            files['graphics.json'] = json.dumps({'backend': 'virgl'}).encode()
-            files['verify-gpu.py'] = Path(__file__).with_name('guest_gpu.py').read_bytes()
-            files['desktop-autostart.desktop'] = render('desktop-autostart.desktop.tpl', {}).encode()
-        files['desktop-setup.ps1'] = render('desktop-setup.ps1.tpl', {
-            'WIDTH': desktop['width'], 'HEIGHT': desktop['height']}).encode()
-    if windows:
+    if desktop is None:
+        return {}
+    files = {'desktop.json': json.dumps(desktop).encode()}
+    if requirements is not None:
+        files['runtime-requirements.json'] = json.dumps(requirements['runtime']).encode()
+    geometry = {'WIDTH': desktop['width'], 'HEIGHT': desktop['height']}
+    if config['os'] == 'windows':
+        files['desktop-setup.ps1'] = render('desktop-setup.ps1.tpl', geometry).encode()
+        if 'desktop_helper' in config:
+            helper = config['desktop_helper']
+            data = Path(helper['path']).read_bytes()
+            if hashlib.sha256(data).hexdigest() != helper['sha256'].lower():
+                raise ValueError('Windows desktop helper checksum mismatch')
+            files['desktop-helper.dll'] = data
+        return files
+
+    gpu = config.get('qemu_runtime') == 'virgl-whpx'
+    display = render('desktop-display-' + ('virgl' if gpu else 'xvfb') + '.sh.tpl', geometry)
+    files['desktop_session.py'] = Path(__file__).with_name('guest_desktop_session.py').read_bytes()
+    files['desktop-session.sh'] = render('desktop-session.sh.tpl', {
+        **geometry, 'DISPLAY_SETUP': display, **values}).encode()
+    if gpu:
+        files['graphics.json'] = json.dumps({'backend': 'virgl'}).encode()
+        files['verify-gpu.py'] = Path(__file__).with_name('guest_gpu.py').read_bytes()
+        files['desktop-autostart.desktop'] = render('desktop-autostart.desktop.tpl', {}).encode()
+    else:
+        files['desktop.service'] = render('desktop.service.tpl', values).encode()
+    return files
+
+
+def payload(config):
+    public_key = public_access_key(config)
+    values = {'USER': config['ssh_user'], 'PUBLIC_KEY': public_key,
+              'APPIUM': int('appium' in config), 'GRAPHICAL': int(config.get('graphical', False))}
+    files = desktop_files(config, values)
+    values['DESKTOP'] = int('desktop.json' in files)
+    values['GPU'] = int('graphics.json' in files)
+    files.update(appium_files(config, values))
+    if config['os'] == 'windows':
         files['account-password'] = ('Qemu!' + secrets.token_urlsafe(24)).encode()
         files['bootstrap.ps1'] = render('bootstrap.ps1.tpl', values).encode()
         files['verify.ps1'] = render('verify.ps1.tpl', values).encode()
-        files['appium.ps1'] = render('appium.ps1.tpl', values).encode()
+        files['session.ps1'] = render('session.ps1.tpl', values).encode()
     else:
         files['bootstrap.sh'] = render('bootstrap.sh.tpl', values).encode()
-        files['appium.service'] = render('appium.service.tpl', values).encode()
-        files['appium.plist'] = render('appium.plist.tpl', values).encode()
-        files['verify.py'] = render('verify.py.tpl', values).encode()
+        if config['os'] != 'macos':
+            files['verify.py'] = render('verify.py.tpl', values).encode()
         if config['os'] == 'macos':
-            files['macos-autologin.cjs'] = render('macos-autologin.cjs.tpl', {}).encode()
             files['macos-firstboot.sh'] = render('macos-firstboot.sh.tpl', values).encode()
             files['macos-firstboot.plist'] = render('macos-firstboot.plist.tpl', {}).encode()
             files['account-password'] = secrets.token_urlsafe(24).encode()
             files['access.pub'] = public_key.encode()
+            if 'appium' not in config:
+                files['native-desktop'] = b"1\n"
             files['verify-macos.sh'] = render('verify-macos.sh.tpl', values).encode()
     return files
 
 
 def payload_archive(config):
+    return _archive(payload(config))
+
+
+def _archive(files):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for name, content in payload(config).items():
+        for name, content in files.items():
             archive.writestr(name, content)
     return buffer.getvalue()
 
@@ -96,14 +137,10 @@ def prepare_seed(config, directory):
         config = {**config, 'desktop': requirements['desktop'], 'runtime_requirements': requirements}
     directory = Path(directory)
     directory.mkdir(mode=0o700)
-    native = config['os'] == 'ubuntu' and 'appium' not in config
-    if config['os'] != 'macos' and not native:
+    bootstrap_needed = 'appium' in config or 'desktop' in config
+    if config['os'] == 'windows' or (config['os'] != 'macos' and bootstrap_needed):
         files = payload(config)
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
-            for name, content in files.items():
-                archive.writestr(name, content)
-        (directory / 'payload.zip').write_bytes(buffer.getvalue())
+        (directory / 'payload.zip').write_bytes(_archive(files))
     if config['os'] == 'ubuntu':
         # Binary runtimes live in payload.zip on the seed disk. Feeding hundreds
         # of MB through YAML/base64 can stall cloud-init before SSH even starts.
@@ -111,7 +148,7 @@ def prepare_seed(config, directory):
                 'ssh_authorized_keys': [public_access_key(config)]}
         cloud = {'users': [user], 'ssh_pwauth': False, 'packages': ['openssh-client', 'openssh-server', 'python3']}
         # The cloud-init schema rejects empty write_files and runcmd arrays.
-        if not native:
+        if bootstrap_needed:
             bootstrap = render('seed-bootstrap.sh.tpl', {}).encode()
             cloud['write_files'] = [{'path': '/opt/qemu-guests/seed-bootstrap.sh', 'encoding': 'b64',
                                     'content': base64.b64encode(bootstrap).decode(), 'permissions': '0600'}]
@@ -151,7 +188,7 @@ def prepare_seed(config, directory):
     else:
         for source in Path(config['seed_dir']).iterdir():
             target = directory / source.name
-            if target.exists():
+            if target.exists() or (bootstrap_needed and source.name.lower() == 'payload.zip'):
                 raise ValueError('Custom seed cannot replace generated payload.zip')
             if not source.is_file() or source.is_symlink():
                 raise ValueError('Custom seed must contain flat regular files')

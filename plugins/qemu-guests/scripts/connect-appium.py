@@ -42,7 +42,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     config = load(args.profile)
     if 'appium' not in config:
-        parser.error('Native Ubuntu profile has no Appium endpoint')
+        parser.error('This guest profile has no Appium endpoint')
     with CliSignalScope() as cli:
         owner = TestEnvironmentOwner(cancellation=cli.cancellation)
         cli.execute(lambda: connect(config, owner))

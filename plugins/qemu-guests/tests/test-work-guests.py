@@ -56,6 +56,95 @@ class GuestTests(unittest.TestCase):
         self.profile.write_text(json.dumps({**self.data, **changes}))
         return guest_config.load(self.profile)
 
+    def test_all_installers_allow_an_explicit_native_profile(self):
+        self.data.pop('appium')
+        for name in ('ubuntu.json', 'ubuntu-virgl-whpx.json', 'windows.json', 'macos-adapter.json'):
+            with self.subTest(profile=name):
+                settings = json.loads((SCRIPTS.parent / 'profiles' / name).read_text())
+                settings.pop('appium', None)
+                self.profile.write_text(json.dumps(settings))
+                native = guest_config.load(self.profile)
+                self.assertNotIn('appium', native)
+                self.assertIsNone(vm.installation_record(native)['appium_sha256'])
+        (self.root / 'adapter').mkdir()
+        (self.root / 'adapter' / 'init').write_text('fixture')
+        custom = self.config(os='custom', seed_dir='adapter', install_args=['-boot', 'c'], acceptance=['probe'])
+        guest_seed.prepare_seed(custom, self.root / 'custom')
+        self.assertEqual([p.name for p in (self.root / 'custom').iterdir()], ['init'])
+        self.assertEqual(vm.acceptance(custom, self.root), ['probe'])
+
+    def test_native_windows_provisions_the_same_account_and_desktop_without_runtime(self):
+        self.data.pop('appium')
+        self.data['installer_iso'] = self.data.pop('base_image')
+        native = self.config(os='windows', graphical=True, qmp_port=2250, qemu_runtime='system')
+        guest_config.verify_inputs(native)
+        seed = self.root / 'seed'
+        guest_seed.prepare_seed(native, seed)
+        with zipfile.ZipFile(seed / 'payload.zip') as z:
+            self.assertFalse(any('appium' in p or p.endswith('.cjs') for p in z.namelist()))
+            self.assertIn('session.ps1', z.namelist())
+            self.assertIn(z.read('account-password'), (seed / 'Autounattend.xml').read_bytes())
+            self.assertIn(b'$withAppium = [bool]0', z.read('bootstrap.ps1'))
+            self.assertIn(b'if (0)', z.read('verify.ps1'))
+            self.assertIn(b'session-ready.txt', z.read('session.ps1'))
+
+    def test_macos_bootstrap_mode_must_match_profile_and_native_needs_no_guest_node(self):
+        for enabled in (True, False):
+            with self.subTest(appium=enabled):
+                config = dict(self.config(), os='macos')
+                if not enabled:
+                    config.pop('appium')
+                files = guest_seed.payload(config)
+                self.assertEqual('appium-runtime.zip' in files, enabled)
+                self.assertEqual('appium.plist' in files, enabled)
+                self.assertEqual('native-desktop' in files, not enabled)
+                firstboot = files['macos-firstboot.sh']
+                self.assertNotIn(b'appium/node', firstboot)
+                self.assertLess(firstboot.index(b'dscl . -authonly'), firstboot.index(b'mv -f "$temporary" /etc/kcpassword'))
+                self.assertLess(firstboot.index(b'oneTimeAutoLogin -bool false'),
+                                firstboot.index(b'autoLoginUser -string'))
+                self.assertIn(b'autoLoginUserScreenLocked -bool false', firstboot)
+                self.assertIn(b'rm -f account-password login-data', firstboot)
+                remote = vm.acceptance(config, self.root)[-1]
+                self.assertTrue(remote.endswith('verify-macos.sh ' + str(int(enabled))))
+                self.assertEqual('native-desktop' in remote, not enabled)
+
+    def test_guest_reports_do_not_infer_appium_from_custom_or_native_acceptance(self):
+        from guest_reuse import acceptance_summary
+        config = self.config()
+        self.assertEqual(acceptance_summary(config), {'guestReady': True, 'appiumReady': True})
+        self.assertIsNone(acceptance_summary(dict(config, acceptance=['probe']))['appiumReady'])
+        config.pop('appium')
+        self.assertEqual(acceptance_summary(config), {'guestReady': True, 'appiumReady': None})
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows desktop probe')
+    def test_windows_acceptance_rejects_stale_or_signed_out_sessions(self):
+        config = dict(self.config(), os='windows', graphical=True)
+        config.pop('appium')
+        verify = guest_seed.payload(config)['verify.ps1'].decode()
+        script = self.root / 'session-probe.ps1'
+        script.write_text(r"""
+$env:COMPUTERNAME = 'guest'
+$account = 'guest\developer'
+$now = [datetime]::UtcNow
+$sessionId = 2
+function Test-Path { return $true }
+function Get-CimInstance { return @{LastBootUpTime=$now;UserName=$account} }
+function Get-Content { return (@{session=2;boot=[string]$now.ToFileTimeUtc()} | ConvertTo-Json) }
+function Get-Process { return [pscustomobject]@{SessionId=$sessionId;UserName='guest\developer'} }
+function Verify-Session {
+""" + verify + r"""
+}
+Verify-Session
+$account = $null
+try { Verify-Session; exit 2 } catch { if ($_ -notmatch 'Expected console') { throw } }
+$account = 'guest\developer'
+$sessionId = 3
+try { Verify-Session; exit 3 } catch { if ($_ -notmatch 'Expected console') { throw } }
+""")
+        subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
+                       check=True, capture_output=True, timeout=20)
+
     def test_listener_scan_racing_child_exit_cannot_report_ready(self):
         for exit_code in (0, 1):
             with self.subTest(exit_code=exit_code):
@@ -230,7 +319,7 @@ class GuestTests(unittest.TestCase):
         parser.write_text('$tokens=$null; $errors=$null; '
                           '[System.Management.Automation.Language.Parser]::ParseFile($args[0], [ref]$tokens, [ref]$errors) | Out-Null; '
                           'if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }')
-        for name in ('bootstrap.ps1', 'verify.ps1'):
+        for name in ('bootstrap.ps1', 'verify.ps1', 'session.ps1', 'appium.ps1'):
             with self.subTest(script=name):
                 script = self.root / name
                 script.write_bytes(files[name])

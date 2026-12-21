@@ -35,7 +35,9 @@
 
 Ubuntu 使用经过验证的 cloud-init 镜像。Windows 使用适合兼容介质的 BIOS/MBR amd64 无人值守应答文件。介质、运行时归档及准确配置字段见[安装说明](../../../README.md#安装与运行)；不支持的安装器使用[自定义适配器](../../../README.md#自定义无人值守适配器)。Intel macOS 在规划或安装前先阅读 [macOS 准备](macos.md)。
 
-新建普通 Ubuntu 原生测试机可省略整个 `appium` 对象，使用 SSH、Python 和项目入口。已有 Appium 客户机保留原配置，也可以运行原生测试。VirGL 桌面初始化仍使用原有图形方案。需要 Appium 时，在与目标操作系统和 CPU 架构匹配的指定准备环境中，通过 `scripts/build-appium-runtime.py` 准备 Appium。显式固定项目所需驱动版本（Windows 桌面示例：`--driver appium-desktop-driver@2.8.0`）。在配置 `appium` 对象中提供归档、校验和和唯一宿主机端口。通过 `scripts/connect-appium.py` 连接，首次核对 SSH 主机密钥指纹。Windows 使用持久自动登录测试账户及交互登录任务，让应用只在客户机桌面打开。应用产物暂存和后端连通性由项目自身测试工具安排。不得将项目路径、应用包、测试命令、凭据或特定项目 SDK 固化到本插件中。
+新建 Ubuntu（含 VirGL）、Windows、Intel macOS 及自定义客户机均可省略整个 `appium` 对象。按[桌面初始化](../../../README.md#自动桌面运行时初始化)独立准备会话、分辨率和运行包。VirGL 安装仍须提供 `--requirements`。Windows 自定义分辨率需要宿主构建的显示程序集。macOS 使用与所选模式匹配的私有安装包。自定义适配器提供自己的种子和验收。已有 Appium 客户机保留原配置，也可以运行原生测试。
+
+需要 Appium 时，在与目标操作系统和 CPU 架构匹配的指定准备环境中，通过 `scripts/build-appium-runtime.py` 准备 Appium。显式固定项目所需驱动版本（Windows 桌面示例：`--driver appium-desktop-driver@2.8.0`）。在配置 `appium` 对象中提供归档、校验和和唯一宿主机端口。通过 `scripts/connect-appium.py` 连接，首次核对 SSH 主机密钥指纹。Windows 使用持久自动登录测试账户及交互登录任务，让应用只在客户机桌面打开。应用产物暂存和后端连通性由项目自身测试工具安排。不得将项目路径、应用包、测试命令、凭据或特定项目 SDK 固化到本插件中。
 
 所有新启动的工作客户机通过本机私有 Unix 域套接字管理。准备时通过 JSON `graphical` 布尔值选择桌面组件（Ubuntu XFCE/LightDM，或 Windows Server Desktop Experience，相对于 Core）。图形客户机设置不同且仅监听回环的 `qmp_port`，供面板只读捕获。无显示的 macOS 也需要独立的回环 QMP 端口 执行 Recovery 自动化。捕获支持缺失时先调查，不要仅为填充面板就修改运行中客户机。
 
@@ -53,7 +55,7 @@ Windows 11 x64 上默认使用四个 vCPU 和 `qemu_runtime: "whpx-reset"`。`in
 
 Windows 11 x64 上的 Ubuntu OpenGL 使用可选受管 `virgl-whpx` 运行时和 `profiles/ubuntu-virgl-whpx.json`。阅读所属 README 的 Ubuntu GPU 章节。通过 `scripts/virgl_runtime.py` 构建固定版本公开源码；不得用缓存的私有实验二进制替代或覆盖系统 QEMU。使用项目可移植 `--requirements` 在全新状态目录安装；不通过改配置把已有软件渲染磁盘转换为 GPU 环境，也不伪造初始化回执。
 
-生成的 GPU 会话继承专用 Xorg 控制台，保留隔离的 D-Bus、AT-SPI 及临时解锁的原生密钥环。要求当前启动和会话回执、硬件 VirGL、实际渲染、原生 Appium 输入和截图，再验证未经修改的业务验收。即使 SDL 隐藏，也要求宿主机桌面已登录；会话 0、注销和宿主机开机自启动尚未验证。受管运行时通过按需扫描输出快照支持面板 QMP 捕获；对照原生 Appium 截图验证方向、颜色和当前尺寸。CUDA、Vulkan 和视频解码未验证。源码重建、失败回归和冷启动验证见 DEVELOPMENT.md。
+生成的 GPU 会话继承专用 Xorg 控制台，保留隔离的 D-Bus、AT-SPI 及临时解锁的原生密钥环。要求当前启动和会话回执、硬件 VirGL、实际渲染、所选原生或 Appium 接口的输入和截图，再验证未经修改的业务验收。即使 SDL 隐藏，也要求宿主机桌面已登录；会话 0、注销和宿主机开机自启动尚未验证。受管运行时通过按需扫描输出快照支持面板 QMP 捕获；对照所选测试接口的截图验证方向、颜色和当前尺寸。CUDA、Vulkan 和视频解码未验证。源码重建、失败回归和冷启动验证见 DEVELOPMENT.md。
 
 ## 实验性 Windows viogpu
 

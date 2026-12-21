@@ -304,7 +304,10 @@ def main():
         owner = TestEnvironmentOwner(cancellation=cli.cancellation)
 
         def operation():
-            run(args.action, guest_config(args.profile), desktop_plan(args.plan), args.repair_permissions, owner=owner)
+            config = guest_config(args.profile)
+            if args.action != 'prepare' and 'appium' not in config:
+                parser.error('This Mac2 workflow requires an Appium-enabled guest')
+            run(args.action, config, desktop_plan(args.plan), args.repair_permissions, owner=owner)
             return 0
 
         cli.execute(operation)

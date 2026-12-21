@@ -1,4 +1,5 @@
 """Checks shared by the work VM launcher and the test entry points."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -13,6 +14,12 @@ from guest_machine import session_id
 from guest_registry import registered, state
 from guest_recovery import verified_completion
 from process_identity import owns_listeners
+
+
+def acceptance_summary(config):
+    """Report only checks actually made by the selected guest verifier."""
+    checked = 'appium' in config and not config.get('acceptance') and config['os'] != 'custom'
+    return {'guestReady': True, 'appiumReady': True if checked else None}
 
 
 def check_idle(home):
@@ -61,13 +68,23 @@ def _normalized_digests(record):
     return result
 
 
-def installation_record(config):
+def installation_record(config, initialization=None):
     record = {'os': config['os'], 'media_sha256': config['media_sha256'],
               'arch': 'x86_64', 'graphical': config.get('graphical', False),
               'ssh_user': config.get('ssh_user', 'developer'),
               'appium_sha256': config.get('appium', {}).get('sha256')}
     if config.get('qemu_runtime') in {'virgl-whpx', 'reims-whpx'}:
         record['graphics_backend'] = config['qemu_runtime'].removesuffix('-whpx')
+    if initialization is not None:
+        _initialization(initialization, config['os'])
+    if 'appium' not in config and initialization is not None:
+        # A lost desktop receipt must never downgrade acceptance to an SSH-only probe.
+        from test_requirements import check_profile
+        check_profile(config, initialization)
+        encoded = json.dumps(initialization, sort_keys=True, separators=(',', ':')).encode()
+        record['desktop_sha256'] = hashlib.sha256(encoded).hexdigest()
+    if 'desktop_helper' in config:
+        record['desktop_helper_sha256'] = config['desktop_helper']['sha256'].lower()
     return _normalized_digests(record)
 
 
@@ -77,7 +94,13 @@ def check_installation(config, home):
     actual = json.loads((home / 'installation.json').read_text())
     if isinstance(actual, dict):
         actual = _normalized_digests(actual)
-    expected = installation_record(config)
+    requirements = home / 'runtime-requirements.json'
+    initialization = None
+    if requirements.exists():
+        initialization = json.loads(requirements.read_text())
+        if not isinstance(initialization, dict):
+            raise ValueError('Invalid desktop initialization receipt')
+    expected = installation_record(config, initialization)
     if isinstance(actual, dict) and 'ssh_user' not in actual:
         # Legacy state can still run. Publishing a template requires the full receipt.
         expected.pop('ssh_user')
@@ -92,11 +115,6 @@ def check_installation(config, home):
         changed = differences(actual, expected) if isinstance(actual, dict) else []
         raise ValueError('Incompatible installation (' + (', '.join(changed) or 'invalid record') +
                          '); use a separate state_dir')
-    requirements = home / 'runtime-requirements.json'
-    if requirements.exists():
-        if 'appium' not in config:
-            raise ValueError('Unexpected desktop initialization record on native guest')
-        _initialization(json.loads(requirements.read_text()), config['os'])
     receipt = home / 'installed.json'
     if receipt.exists() and json.loads(receipt.read_text()) != {'os': config['os']}:
         raise ValueError('Unknown installation receipt; inspect retained state')

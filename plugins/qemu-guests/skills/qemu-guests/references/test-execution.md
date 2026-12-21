@@ -40,7 +40,7 @@
 
 ## Appium 运行需求与初始化
 
-可移植依赖需求留在项目中：Java 和 Appium 版本、正常驱动或插件依赖、系统运行库、预构建原生 classpath 坐标及桌面尺寸。虚拟机硬件、介质、SSH、加速器设置、预构建包位置和操作者启动命令留在项目外。通过 `scripts/prepare-appium-runtime.py` 打包已准备的本地扩展、预构建产物及 Windows 宿主机编译的显示辅助工具。`--requirements` 配合 `--platform` 还会执行项目声明的宿主机准备钩子。使用 `scripts/guest-vm.py install <private-profile> --requirements <project-requirements>` 自动配置桌面。新初始化 Linux 客户机提供已准备的 JDK 和原生元数据，无需私有 Linux 传输覆盖。
+可移植依赖需求留在项目中：Java 和 Appium 版本、正常驱动或插件依赖、系统运行库、预构建原生 classpath 坐标及桌面尺寸。虚拟机硬件、介质、SSH、加速器设置、预构建包位置和操作者启动命令留在项目外。通过 `scripts/prepare-appium-runtime.py` 打包已准备的本地扩展、预构建产物及 Windows 宿主机编译的显示辅助工具。`--requirements` 配合 `--platform` 还会执行项目声明的宿主机准备钩子。使用 `scripts/guest-vm.py install <private-profile> --requirements <project-requirements>` 自动配置桌面。仅在项目需要时声明 Java 版本及对应运行包。原生测试自行准备隔离显示和会话，不会自动继承桌面服务的显示或 D-Bus。
 
 项目 `hooks.host_prepare` 可在宿主机构建、下载或暂存。`hooks.guest_setup` 可在离线运行时解包后执行自包含初始化脚本，使用显式参数和有限超时。运行前审查脚本。客户机钩子遵循共同构建位置规则，配置运行状态和安装预构建依赖。不得将项目脚本或命令编码到本插件。钩子失败或超时时终止并保留私有日志，不跳过失败初始化。运行 E2E 前准备完全部共享宿主机产物，UI 测试运行期间保持不可变。
 
