@@ -455,7 +455,9 @@ try { Verify-Session; exit 3 } catch { if ($_ -notmatch 'Expected console') { th
         child = Mock(returncode=0, pid=12345)
         child.poll.side_effect = exit_with_stop
         with patch.object(vm.guest_process, 'spawn', return_value=child) as start, \
-                patch.object(vm, 'identity', return_value='fixture'), self.assertRaisesRegex(RuntimeError, 'stopped'):
+                patch.object(vm, 'identity', return_value=vm.identity(os.getpid())), \
+                patch.object(vm.guest_lease, 'retired_process', return_value=True), \
+                self.assertRaisesRegex(RuntimeError, 'stopped'):
             vm.launch(config, home, False)
         start.assert_called_once()
         self.assertFalse((home / 'running.json').exists())
@@ -477,7 +479,7 @@ try { Verify-Session; exit 3 } catch { if ($_ -notmatch 'Expected console') { th
 
         with patch.object(vm.guest_process, 'spawn', return_value=child), \
                 patch.object(vm, 'identity', return_value=vm.identity(os.getpid())), \
-                patch.object(vm.guest_lease, 'retired_process', return_value=False), \
+                patch.object(vm.guest_lease, 'retired_process', side_effect=lambda _: child.returncode is not None), \
                 patch.object(vm.machine, 'running', return_value=False), \
                 patch.object(vm.time, 'sleep', side_effect=stop_while_paused), \
                 patch.object(vm, 'acceptance', side_effect=AssertionError('Paused guest was accepted')), \

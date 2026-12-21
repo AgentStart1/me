@@ -28,9 +28,7 @@ def _distinct(config, template):
     if config['name'] == template['source_name'] or registry.ports(config).intersection(template['source_ports']):
         raise ValueError('Give the clone a new name and independent ports')
     registry.check_available(config, Path(config['state_dir']), clone=True, new=True)
-    check_endpoints(config)
-    if 'appium' in config:
-        check_endpoints({'ssh_port': config['appium']['host_port']})
+    check_endpoints(config, include_appium=True)
 
 
 def _provision(config, home, specialize):

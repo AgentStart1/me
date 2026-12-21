@@ -272,7 +272,7 @@ except FileExistsError:
         path.write_text('not json')
         self.blocked()
         write_record(path, original)
-        with patch.object(lease, 'identity', side_effect=PermissionError()):
+        with patch.object(lease, 'process_start', side_effect=PermissionError()):
             self.blocked()
 
     def test_reused_pid_is_never_signalled(self):

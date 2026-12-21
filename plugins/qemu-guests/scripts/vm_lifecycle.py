@@ -13,7 +13,7 @@ import time
 from types import SimpleNamespace
 import uuid
 
-from process_identity import terminate
+from process_identity import process_target, terminate
 from vm_phase import Phase, NoProcess, UnknownProcess, NativeUnknownProcess
 
 spec = importlib.util.spec_from_file_location('vm_state', Path(__file__).with_name('vm-state.py'))
@@ -200,10 +200,10 @@ class Lifecycle:
             return
         self.begin_stop(record)
         if self.args.force != 'true':
-            self.step('poweroff', optional=True)
-            deadline = time.monotonic() + int(self.args.stop_timeout)
-            while self.record() is not None and time.monotonic() < deadline:
-                time.sleep(.2)
+            with process_target(record) as target:
+                if target is not None:
+                    self.step('poweroff', optional=True)
+                    target.wait(int(self.args.stop_timeout))
         self.stop_owned()
         print('VM stopped', file=sys.stderr)
 

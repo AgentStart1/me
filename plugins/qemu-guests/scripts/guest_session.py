@@ -2,6 +2,7 @@
 from contextlib import ExitStack, contextmanager
 import json
 import re
+import time
 import uuid
 
 import guest_lease as lease
@@ -94,6 +95,20 @@ def release_launcher(home, record):
     lease.retire(home / lease.SESSION, owner)
 
 
+def finish_rollback(config, home, token, launched):
+    """The launcher owns SESSION. Serialize the last record read with stop dispatch."""
+    with lease.mutex(home / lease.STOP, wait=True):
+        current = machine.read(home)
+        if launched is None or current == launched:
+            return _finish(home, token)
+        if current != {**launched, 'phase': 'stopping'} or current['session'] != token:
+            raise RuntimeError('Guest changed during launch rollback')
+        # The child exited before startup observed the stop. Hand its record to
+        # normal recovery, just as abort_boot does for a still-running child.
+        release_launcher(home, current)
+    recover(config, home)
+
+
 def finish(home, token):
     """Called after a positive wait, or after _verify_exit under both guards."""
     with lease.mutex(home / lease.STOP, wait=True):
@@ -165,7 +180,7 @@ def _retired_machine(home):
     return record
 
 
-def recover(config, home):
+def recover(config, home, *, deadline=None):
     """Called with the launch guard. Always take the test guard second."""
     path = home / lease.SESSION
     owner = lease.abandoned(path) if path.exists() else None
@@ -184,10 +199,12 @@ def recover(config, home):
                 check_registration(config, home)
                 item = registered(home)
                 if item:
-                    check_endpoints(item)
+                    check_endpoints(item, deadline=deadline)
                 if retired and 'version' in retired:
-                    check_endpoints(retired)
-                check_endpoints(config)
+                    check_endpoints(retired, deadline=deadline)
+                check_endpoints(config, deadline=deadline)
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError('Guest exited but cleanup is pending. Port verification timed out')
             recovered = lease.recover_test(test)
             lease.check_scope(home)
             if retired and machine.read(home) != retired:

@@ -80,8 +80,8 @@ class TestEnvironmentOwner:
             raise
         return self
 
-    def acquire_lease(self, home, verify=None):
-        """Attach a guest reservation before acquiring guest-test resources."""
+    def acquire_lease(self, home, verify=None, *, check_current=None):
+        """Check any launch constraint under the guard before touching an older reservation."""
         self._require_active()
         if self.path is not None:
             raise RuntimeError('Test environment already owns a guest lease')
@@ -89,6 +89,8 @@ class TestEnvironmentOwner:
         with ExitStack() as claim:
             with defer_cancellation():
                 claim.enter_context(guest_lease.guard(path))
+            if check_current is not None:
+                check_current()
             guest_lease.recover_test(path, verify)
             with defer_cancellation():
                 record = guest_lease.create(path, self.token)

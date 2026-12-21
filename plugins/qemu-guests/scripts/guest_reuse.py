@@ -1,4 +1,5 @@
 """Checks shared by the work VM launcher and the test entry points."""
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ import guest_machine
 from guest_machine import session_id
 from guest_registry import registered, state
 from guest_recovery import verified_completion
-from process_identity import owns_listeners
+from process_identity import listener_pids, owns_listeners
 
 
 def acceptance_summary(config):
@@ -28,16 +29,39 @@ def check_idle(home):
         raise RuntimeError('Active or retained test lease or stop request; inspect before recovery')
 
 
-def check_endpoints(config):
+class EndpointUnavailable(RuntimeError):
+    """A failed local bind, independent of the recorded process's exit."""
+
+    def __init__(self, role, port, error, deadline):
+        self.port = port
+        self.code = getattr(error, 'winerror', None) or error.errno
+        self.listeners = listener_pids(port, deadline=deadline)
+        owners = 'unknown'
+        if self.listeners is not None:
+            owners = ','.join(map(str, sorted(self.listeners))) or 'none'
+        super().__init__(
+            f'Work guest endpoint unavailable ({role} port {port}, OS error {self.code}, listener PID {owners})'
+        )
+
+    def may_be_draining(self, record):
+        # A positive bind is always required, even when no listener is visible.
+        return (self.port in (record['ssh_port'], record.get('qmp_port'))
+                and self.code in (errno.EADDRINUSE, 10048) and self.listeners == set())
+
+
+def check_endpoints(config, *, include_appium=False, deadline=None):
     # A missing PID record does not imply the configured listeners are free.
     # QEMU still has to take the disk lock and own the listeners after launch.
-    for port in (config['ssh_port'], config.get('qmp_port')):
+    endpoints = [('SSH', config['ssh_port']), ('QMP', config.get('qmp_port'))]
+    if include_appium and 'appium' in config:
+        endpoints.append(('Appium', config['appium']['host_port']))
+    for role, port in endpoints:
         if port is not None:
             with socket.socket() as probe:
                 try:
                     probe.bind(('127.0.0.1', port))
                 except OSError as error:
-                    raise RuntimeError('Work guest endpoint unavailable; inspect existing processes') from error
+                    raise EndpointUnavailable(role, port, error, deadline) from error
 
 
 def check_registration(config, home):

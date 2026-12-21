@@ -24,13 +24,13 @@ from guest_qmp import check_directory, endpoint, remove_endpoint
 import guest_session
 from guest_seed import prepare_seed
 from guest_registry import check_available, register, state
-from guest_reuse import (check_endpoints, check_installation, check_registration, check_scope, completion_check,
-                         installation_record, required_packages)
+from guest_reuse import (EndpointUnavailable, check_endpoints, check_idle, check_installation, check_registration,
+                         check_scope, completion_check, installation_record, required_packages)
 from guest_packages import ensure_packages
 from test_cli_lifecycle import CliSignalScope
 from test_environment_owner import TestEnvironmentOwner
 from test_guest_transport import GuestTransport, known_hosts_option
-from process_identity import identity, owns_listeners, terminate, write_record
+from process_identity import identity, owns_listeners, process_target, terminate, write_record
 from resource_ownership import Cancelled, defer_cancellation, signals
 
 
@@ -448,7 +448,7 @@ class Startup:
             self.child.wait(timeout=15)
         if self.pending_launch:
             remove_endpoint(self.home, self.pending_launch)
-        guest_session.finish(self.home, self.token)
+        guest_session.finish_rollback(self.config, self.home, self.token, self.record)
 
     def abort_boot(self):
         """No waiting for a borrower, and no implicit stop across uncertain mutations."""
@@ -501,12 +501,59 @@ def stop_legacy(home, config, phase, record, owner, force):
         request.unlink(missing_ok=True)
 
 
-def wait_for_exit(record, seconds):
-    deadline = time.monotonic() + seconds
-    while not guest_lease.retired_process(record):
+STOP_TIMEOUT = 60
+
+
+@contextmanager
+def stop_owner(config, home, record=None):
+    with TestEnvironmentOwner() as owner:
+        check = (lambda: machine.require_current(home, record)) if record is not None else None
+        owner.acquire_lease(home, completion_check(config), check_current=check)
+        with guest_lease.guard(home / guest_lease.STOP):
+            yield owner
+
+
+def wait_after_force(target, home, record, deadline):
+    """Keep the Linux TERM grace period and recheck authorization before KILL."""
+    remaining = max(0, deadline - time.monotonic())
+    if target.kill is None:
+        return target.wait(remaining)
+    if target.wait(min(10, remaining)):
+        return True
+    with guest_lease.guard(home / guest_lease.TEST), guest_lease.guard(home / guest_lease.STOP):
+        if guest_lease.retired_process(record):
+            return True
+        check_idle(home)
+        if read_record(home) != {**record, 'phase': 'stopping'}:
+            raise RuntimeError('Guest changed during forced shutdown')
         if time.monotonic() >= deadline:
-            raise RuntimeError('Guest exit not confirmed. Inspect status before retrying')
-        time.sleep(.1)
+            return False
+        target.kill()
+    return target.wait(max(0, deadline - time.monotonic()))
+
+
+def finish_stop(config, home, record, deadline):
+    """Only reclaim the launch whose exit was confirmed, even if another launcher raced us."""
+    stopping = {**record, 'phase': 'stopping'}
+    while True:
+        try:
+            with guest_lease.guard(home / guest_lease.SESSION):
+                if read_record(home) == stopping:
+                    guest_session.recover(config, home, deadline=deadline)
+            break
+        except EndpointUnavailable as error:
+            remaining = deadline - time.monotonic() if deadline is not None else 0
+            if remaining > 0 and error.may_be_draining(stopping):
+                # No locks while waiting. Revalidate the launch and all ports on each attempt.
+                time.sleep(min(.1, remaining))
+                if time.monotonic() < deadline:
+                    continue
+            raise RuntimeError(f'Guest exited but cleanup is pending. {error}') from error
+        except FileExistsError:
+            if deadline is not None and read_record(home) == stopping:
+                raise RuntimeError('Guest exited but cleanup is pending. Retry stop before leaving this host') from None
+            break
+    print('Guest exited.')
 
 
 def stop(config, home, force, wait=False, *, expected_launch=None):
@@ -521,6 +568,10 @@ def stop(config, home, force, wait=False, *, expected_launch=None):
         machine.validate(home, record)
         phase = record['phase']
         if guest_lease.retired_process(record):
+            if wait and phase == 'stopping':
+                # A previous wait may have lost the race to an unrelated listener.
+                # Retry cleanup for this launch without sending another signal.
+                return finish_stop(config, home, record, time.monotonic() + STOP_TIMEOUT)
             phase, record = 'stopped', None
     else:
         phase, record = state(config)
@@ -533,36 +584,33 @@ def stop(config, home, force, wait=False, *, expected_launch=None):
                     print('Recovered abandoned guest reservation. No stop signal was sent.')
                     return
         raise RuntimeError('No verified running guest. Inspect status before recovery')
-    independent = 'version' in record
-    if not independent and phase not in {'booting', 'ready', 'paused', 'stopping', 'runtime-uncertain'}:
-        raise RuntimeError('Unverified legacy guest. Inspect retained state')
-    with TestEnvironmentOwner() as owner:
-        owner.acquire_lease(home, completion_check(config))
-        with guest_lease.guard(home / guest_lease.STOP):
-            if expected_launch is not None:
-                machine.require_current(home, record)
-            if not independent:
-                if wait:
-                    raise RuntimeError('Use stop without --wait for a legacy supervisor')
-                with defer_cancellation():
-                    stop_legacy(home, config, phase, record, owner, force)
-                print('Stop requested from the original supervisor.')
-                return
-            machine.powerdown(home, record, force=force)
-    if wait or force:
-        wait_for_exit(record, 60 if wait else 5)
-    elif not guest_lease.retired_process(record):
-        print('ACPI shutdown requested. Check status or use stop --force if needed.')
+    if 'version' not in record:
+        if phase not in {'booting', 'ready', 'paused', 'stopping', 'runtime-uncertain'}:
+            raise RuntimeError('Unverified legacy guest. Inspect retained state')
+        if wait:
+            raise RuntimeError('Use stop without --wait for a legacy supervisor')
+        with stop_owner(config, home) as owner, defer_cancellation():
+            stop_legacy(home, config, phase, record, owner, force)
+        print('Stop requested from the original supervisor.')
         return
-    try:
-        with guest_lease.guard(home / guest_lease.SESSION):
-            if read_record(home) == {**record, 'phase': 'stopping'}:
-                guest_session.recover(config, home)
-    except FileExistsError:
-        # A concurrent launcher owns cleanup. Never act on its next launch.
-        if wait and read_record(home) == {**record, 'phase': 'stopping'}:
-            raise RuntimeError('Guest exited but cleanup is pending. Retry stop before leaving this host') from None
-    print('Guest exited.')
+
+    with process_target(record, force=force) as target:
+        if target is None:
+            raise RuntimeError('Guest exited before stop dispatch. Check status before recovery')
+        with stop_owner(config, home, record):
+            machine.powerdown(home, record, terminate=target.terminate)
+        deadline = time.monotonic() + STOP_TIMEOUT if wait else None
+        if force:
+            # Without --wait keep the previous 10s termination and 5s final wait budget.
+            exited = wait_after_force(target, home, record, deadline if wait else time.monotonic() + 15)
+        else:
+            exited = target.wait(STOP_TIMEOUT if wait else 0)
+        if not exited:
+            if wait or force:
+                raise RuntimeError('Guest exit not confirmed. Inspect status before retrying')
+            print('ACPI shutdown requested. Check status or use stop --force if needed.')
+            return
+    finish_stop(config, home, record, deadline)
 
 
 def main(argv=None):

@@ -127,6 +127,10 @@ def state(home, record, *, deadline=None):
         return ('recovery-required' if retained else 'stopped'), None
     owner = launcher(home, record)
     phase = record['phase']
+    if phase == 'stopping':
+        # QMP can disconnect before the process object is signalled. The
+        # shutdown barrier remains in effect and never grants admission.
+        return phase, record
     if phase == 'booting' and (owner is None or identity(owner['pid']) != owner['identity']):
         return 'recovery-required', record
     try:
@@ -138,19 +142,18 @@ def state(home, record, *, deadline=None):
     return phase, record
 
 
-def powerdown(home, record, *, force=False):
+def powerdown(home, record, *, terminate=None):
     """Caller owns the test guard. Close admission before dispatch on the verified peer."""
-    from process_identity import terminate
     validate(home, record)
     launcher(home, record)
     if any(home.glob('stop-*.json')):
         raise RuntimeError('Unexpected stop request. Inspect retained guest state')
-    with control(home, record, peer_only=force) as client:
+    with control(home, record, peer_only=terminate is not None) as client:
         require_current(home, record)
         lease.check_scope(home)
         if record['phase'] != 'stopping':
             write_record(home / 'running.json', {**record, 'phase': 'stopping'})
-        if force:
-            terminate(record)
+        if terminate is not None:
+            terminate()
         else:
             client.execute('system_powerdown')

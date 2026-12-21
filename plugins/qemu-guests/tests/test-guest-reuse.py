@@ -1,6 +1,6 @@
 """Work-guest reuse, compatibility and bounded Ubuntu dependency checks."""
 import hashlib
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import importlib.util
 import io
 import json
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -312,6 +313,31 @@ class ReuseTests(unittest.TestCase):
         self.assertIsNone(child.poll())
         vm.terminate.assert_not_called()
 
+    def test_stopped_boot_keeps_the_launch_until_its_original_ports_are_clear(self):
+        child = self.launch_child()
+        config = guest_config.load(self.profile)
+        with socket.socket() as busy:
+            busy.bind(('127.0.0.1', 0))
+            config['qmp_port'] = busy.getsockname()[1]
+
+            def stop_during_probe(*_):
+                vm.stop(config, self.home, False)
+                child.returncode = 0
+                busy.listen()
+                return True
+
+            with patch.object(vm, 'acceptance_passed', side_effect=stop_during_probe), self.assertRaises(RuntimeError):
+                vm.launch(config, self.home, False)
+            record = vm.read_record(self.home)
+            self.assertIsNotNone(record)
+            self.assertEqual(record['phase'], 'stopping')
+            self.assertFalse((self.home / vm.guest_lease.SESSION).exists())
+            with self.assertRaisesRegex(RuntimeError, 'cleanup is pending.*QMP port'):
+                vm.stop(config, self.home, False, wait=True, expected_launch=record['launch'])
+        vm.stop(config, self.home, False, wait=True, expected_launch=record['launch'])
+        self.assertIsNone(vm.read_record(self.home))
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+
     def test_cancellation_after_ready_commit_never_terminates_the_guest(self):
         self.launch_child()
         release = vm.guest_session.release_launcher
@@ -434,7 +460,6 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(path.read_text(), '{}')
 
     def test_missing_pid_file_does_not_override_an_active_listener(self):
-        import socket
         with socket.socket() as busy:
             busy.bind(('127.0.0.1', 0))
             busy.listen()
@@ -442,6 +467,16 @@ class ReuseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'endpoint'):
                 vm.launch(conflict, self.home, False)
         self.assertEqual(guest_registry.entries(), [])
+
+    def test_port_diagnostics_preserve_the_bind_error_if_listener_lookup_fails(self):
+        with socket.socket() as busy, patch.object(subprocess, 'run', side_effect=FileNotFoundError), \
+                patch('process_identity._windows_listeners', side_effect=OSError):
+            busy.bind(('127.0.0.1', 0))
+            busy.listen()
+            port = busy.getsockname()[1]
+            with self.assertRaisesRegex(reuse.EndpointUnavailable, f'SSH port {port}, OS error .*PID unknown') as caught:
+                reuse.check_endpoints({'ssh_port': port})
+        self.assertIsInstance(caught.exception.__cause__, OSError)
 
     def launch_child(self):
         import guest_qmp
@@ -469,6 +504,10 @@ class ReuseTests(unittest.TestCase):
                 return native if child.returncode is None else None
             return identity(pid)
 
+        def start_time(pid):
+            current = identify(pid)
+            return current[1] if current else None
+
         def kill(record):
             self.assertEqual(record['pid'], child.pid)
             child.returncode = 1
@@ -476,16 +515,24 @@ class ReuseTests(unittest.TestCase):
         control = MagicMock()
         control.return_value.__enter__.return_value.execute.side_effect = query
         self.force = Mock(side_effect=kill)
+        self.exited = Mock(side_effect=lambda seconds: child.returncode is not None)
         import process_identity
+
+        def target(record, *, force):
+            terminate = (lambda: self.force(record)) if force else None
+            return nullcontext(process_identity.ProcessTarget(self.exited, terminate))
+
         for target, name, value in [
                 (vm, 'check_endpoints', Mock()), (vm, 'identity', identify),
                 (vm, 'owns_listeners', Mock(return_value=True)), (vm, 'terminate', Mock(side_effect=kill)),
                 (vm, 'private_home', Mock()), (vm, 'check_directory', Mock()),
                 (vm.guest_process, 'spawn', Mock(return_value=child)),
                 (vm.machine, 'identity', identify), (vm.guest_lease, 'identity', identify),
+                (vm.guest_lease, 'process_start', start_time),
+                (vm, 'process_target', target),
                 (vm.machine, 'control', control), (process_identity, 'terminate', self.force),
-                (vm.subprocess, 'run', Mock(return_value=Mock(returncode=0))),
-                (vm, 'time', clock)]:
+                (vm, 'acceptance_passed', Mock(return_value=True)),
+                (vm, 'time', clock), (vm.guest_session, 'time', clock)]:
             override = patch.object(target, name, value)
             override.start()
             self.addCleanup(override.stop)
@@ -549,7 +596,7 @@ class ReuseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
             vm.launch(config, self.home, False)
         vm.guest_process.spawn.assert_not_called()
-        vm.subprocess.run.assert_not_called()
+        vm.acceptance_passed.assert_not_called()
 
     def test_scope_must_remain_valid_for_each_acceptance_probe(self):
         self.launch_child()
@@ -582,13 +629,60 @@ class ReuseTests(unittest.TestCase):
         config = guest_config.load(self.profile)
         child = self.launch_child()
         vm.launch(config, self.home, False)
-        vm.time.sleep.side_effect = lambda _: setattr(child, 'returncode', 0)
+
+        def confirm_exit(seconds):
+            self.assertEqual(self.commands[-1], 'system_powerdown')
+            self.assertFalse((self.home / vm.guest_lease.TEST).exists())
+            with vm.guest_lease.guard(self.home / vm.guest_lease.STOP):
+                child.returncode = 0
+                return True
+
+        self.exited.side_effect = confirm_exit
         vm.main(['stop', str(self.profile), '--wait'])
+        self.exited.assert_called_once_with(60)
         self.assertEqual(self.commands.count('system_powerdown'), 1)
         self.force.assert_not_called()
         self.assertFalse((self.home / 'running.json').exists())
         with patch.object(vm.guest_lease, 'location', return_value='new-namespace'):
             self.assertEqual(guest_registry.state(config), ('stopped', None))
+
+    def test_force_wait_releases_both_guards_after_dispatch(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
+        vm.launch(config, self.home, False)
+
+        def confirmed(seconds):
+            self.force.assert_called_once()
+            with vm.guest_lease.guard(self.home / vm.guest_lease.TEST), \
+                    vm.guest_lease.guard(self.home / vm.guest_lease.STOP):
+                self.assertEqual(vm.read_record(self.home)['phase'], 'stopping')
+                return True
+
+        self.exited.side_effect = confirmed
+        vm.stop(config, self.home, True, wait=True)
+        self.exited.assert_called_once_with(60)
+        self.assertIsNone(vm.read_record(self.home))
+
+    def test_force_grace_period_shares_the_budget_and_stops_if_scope_changes(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
+        vm.launch(config, self.home, False)
+        record = vm.read_record(self.home)
+        vm.write_record(self.home / 'running.json', {**record, 'phase': 'stopping'})
+        for dedicated in (False, True):
+            with self.subTest(dedicated=dedicated):
+                target = Mock()
+                target.wait.side_effect = [False, True]
+                vm.time.monotonic.side_effect = [5, 16, 16]
+                if dedicated:
+                    (self.home / 'dedicated.json').write_text('{"scope":"next"}')
+                    with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
+                        vm.wait_after_force(target, self.home, record, 65)
+                    target.kill.assert_not_called()
+                else:
+                    self.assertTrue(vm.wait_after_force(target, self.home, record, 65))
+                    target.kill.assert_called_once_with()
+                    self.assertEqual([call.args[0] for call in target.wait.call_args_list], [10, 49])
 
     def test_old_profile_with_an_extra_monitor_can_still_stop_its_original_guest(self):
         self.running()
@@ -599,12 +693,139 @@ class ReuseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'monitor'):
             vm.main(['run', str(self.profile)])
 
+    def test_busy_qmp_preserves_exit_evidence_and_retry_only_reclaims_the_same_launch(self):
+        config = guest_config.load(self.profile)
+        child = self.launch_child()
+        with socket.socket() as busy:
+            busy.bind(('127.0.0.1', 0))
+            port = busy.getsockname()[1]
+            config['qmp_port'] = port
+            vm.launch(config, self.home, False)
+            original = vm.read_record(self.home)
+
+            def takeover(seconds):
+                child.returncode = 0
+                busy.listen()
+                return True
+
+            self.exited.side_effect = takeover
+            with self.assertRaisesRegex(RuntimeError, f'cleanup is pending.*QMP port {port}, OS error') as caught:
+                vm.stop(config, self.home, False, wait=True, expected_launch=original['launch'])
+            if os.name == 'nt':
+                self.assertIn(f'listener PID {os.getpid()}', str(caught.exception))
+            vm.time.sleep.assert_not_called()
+            self.assertEqual(vm.read_record(self.home), {**original, 'phase': 'stopping'})
+            self.assertTrue(busy.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+
+        vm.stop(config, self.home, False, wait=True, expected_launch=original['launch'])
+        self.assertFalse((self.home / 'running.json').exists())
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+        self.force.assert_not_called()
+
+    def test_rebinding_waits_without_holding_locks_or_repeating_shutdown(self):
+        config = guest_config.load(self.profile)
+        child = self.launch_child()
+        with socket.socket() as draining, patch.object(reuse, 'listener_pids', return_value=set()):
+            draining.bind(('127.0.0.1', 0))
+            config['qmp_port'] = draining.getsockname()[1]
+            vm.launch(config, self.home, False)
+            launch = vm.read_record(self.home)['launch']
+
+            def release_port(seconds):
+                with vm.guest_lease.guard(self.home / vm.guest_lease.SESSION), \
+                        vm.guest_lease.guard(self.home / vm.guest_lease.TEST):
+                    self.assertEqual(vm.read_record(self.home)['phase'], 'stopping')
+                    draining.close()
+
+            def exit_first(seconds):
+                child.returncode = 0
+                return True
+
+            self.exited.side_effect = exit_first
+            vm.time.sleep.side_effect = release_port
+            vm.stop(config, self.home, False, wait=True, expected_launch=launch)
+            vm.time.sleep.assert_called_once()
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+        self.assertFalse((self.home / 'running.json').exists())
+
+    def test_drain_timeout_uses_only_the_remaining_exit_budget(self):
+        config = guest_config.load(self.profile)
+        child = self.launch_child()
+        now = [0.0]
+        with socket.socket() as draining, patch.object(reuse, 'listener_pids', return_value=set()):
+            draining.bind(('127.0.0.1', 0))
+            config['qmp_port'] = draining.getsockname()[1]
+            vm.launch(config, self.home, False)
+            initial = vm.read_record(self.home)
+
+            def delayed_exit(seconds):
+                now[0] = seconds - .05
+                child.returncode = 0
+                return True
+
+            self.exited.side_effect = delayed_exit
+            vm.time.monotonic.side_effect = lambda: now[0]
+            def late_release(seconds):
+                now[0] += seconds + .025
+                draining.close()
+
+            vm.time.sleep.side_effect = late_release
+            with self.assertRaisesRegex(RuntimeError, 'cleanup is pending.*QMP port'):
+                vm.stop(config, self.home, False, wait=True, expected_launch=initial['launch'])
+            vm.time.sleep.assert_called_once()
+            self.assertAlmostEqual(vm.time.sleep.call_args.args[0], .05)
+            self.assertEqual(vm.read_record(self.home), {**initial, 'phase': 'stopping'})
+            self.force.assert_not_called()
+
+    def test_completion_after_relaunch_does_not_recover_the_replacement(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
+        vm.launch(config, self.home, False)
+        original = vm.read_record(self.home)
+        replacement = {**original, 'launch': 'd' * 32}
+
+        def relaunch(seconds):
+            vm.write_record(self.home / 'running.json', replacement)
+            return True
+
+        self.exited.side_effect = relaunch
+        with patch.object(vm.guest_session, 'recover') as recover:
+            vm.stop(config, self.home, False, wait=True, expected_launch=original['launch'])
+            recover.assert_not_called()
+        self.assertEqual(vm.read_record(self.home), replacement)
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+
+    def test_original_stop_does_not_recover_a_replacement_lease_before_dispatch(self):
+        config = guest_config.load(self.profile)
+        self.launch_child()
+        vm.launch(config, self.home, False)
+        original = vm.read_record(self.home)
+        replacement = {**original, 'launch': 'c' * 32}
+        lease = self.home / vm.guest_lease.TEST
+        observe = vm.process_target
+
+        def relaunch(record, *, force):
+            vm.write_record(self.home / 'running.json', replacement)
+            owner = vm.guest_lease.create(lease, 'a' * 32)
+            born = owner['identity'][1]
+            owner['identity'][1] = type(born)(int(born) + 1)
+            vm.write_record(lease / 'owner.json', owner)
+            return observe(record, force=force)
+
+        with patch.object(vm, 'process_target', relaunch), self.assertRaisesRegex(RuntimeError, 'ownership changed'):
+            vm.stop(config, self.home, False, wait=True, expected_launch=original['launch'])
+        self.assertEqual(vm.read_record(self.home), replacement)
+        self.assertEqual(vm.guest_lease.owner_status(lease), 'owner-exited')
+        self.assertNotIn('system_powerdown', self.commands)
+        self.force.assert_not_called()
+
     def test_graceful_wait_timeout_never_escalates_or_removes_the_live_guest(self):
         config = guest_config.load(self.profile)
         self.launch_child()
         vm.launch(config, self.home, False)
         with self.assertRaisesRegex(RuntimeError, 'exit not confirmed'):
             vm.main(['stop', str(self.profile), '--wait'])
+        self.exited.assert_called_once_with(60)
         self.force.assert_not_called()
         self.assertEqual(self.commands.count('system_powerdown'), 1)
         self.assertEqual(vm.read_record(self.home)['phase'], 'stopping')
@@ -690,16 +911,16 @@ class ReuseTests(unittest.TestCase):
         self.addCleanup(borrower.close)
 
         def accept(*args, **kwargs):
-            if vm.subprocess.run.call_count == 1:
+            if vm.acceptance_passed.call_count == 1:
                 borrower.enter_context(TestEnvironmentOwner(self.home))
-            return Mock(returncode=0)
+            return True
 
         def tick(_):
             self.assertEqual(vm.read_record(self.home)['phase'], 'booting')
             install.assert_not_called()
             borrower.close()
 
-        vm.subprocess.run.side_effect = accept
+        vm.acceptance_passed.side_effect = accept
         vm.time.sleep.side_effect = tick
         with patch.object(vm, 'ensure_packages') as install:
             vm.launch(config, self.home, False)

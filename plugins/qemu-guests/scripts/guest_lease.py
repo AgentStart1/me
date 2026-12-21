@@ -9,7 +9,7 @@ import socket
 import stat
 import sys
 
-from process_identity import identity, write_record
+from process_identity import identity, process_start, write_record
 from resource_ownership import defer_cancellation
 
 
@@ -127,8 +127,7 @@ def retired_process(record):
     """A changed executable alone can be exec(), not a different process."""
     if not valid_process(record):
         return False
-    current = identity(record['pid'])
-    return current is None or current[1] != record['identity'][1]
+    return process_start(record['pid']) != record['identity'][1]
 
 
 def _contents(path, allow_draining=False):

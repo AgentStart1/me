@@ -235,7 +235,9 @@ SSH 传输即使某个停止失败，也尝试停止每条自有隧道，随后�
 
    `run` 与 `install` 验收成功后最后一行 JSON 返回本次 `launch`。自动清理必须使用 `stop <profile> --if-launch <原标识> --wait`。只有明确停止当前客户机才省略标识。借用时验证当前运行时、显式加速器和最低 CPU、内存配置，不能用仅磁盘相容的实例代替。
 
-   `stop` 会禁止新借用并通过私有 QMP 通道发送 ACPI 关机请求。用 `status` 确认是否已停机，或加 `--wait` 在当前命令中等待退出并回收本轮记录。等待上限 60 秒，超时返回失败，保留记录。客户机仍处于 `stopping` 时，核实可强制停机再使用 `stop --force`。两者都要核对专用范围、本轮 QEMU 身份和测试租约。启动阶段出现 `runtime-uncertain` 时会保留虚拟机和测试租约，先按[运行包恢复步骤](skills/qemu-guests/references/test-execution.md#运行包与修复)检查，再显式停机。
+   `stop` 会禁止新借用并通过私有 QMP 通道发送 ACPI 关机请求。用 `status` 确认是否已停机，或加 `--wait` 等待原 QEMU 进程退出和 SSH、QMP 端口释放，再回收本轮记录。两项等待共用 60 秒，超时返回失败并保留记录。客户机仍处于 `stopping` 时，核实可强制停机再使用 `stop --force`。两者都要核对专用范围、本轮 QEMU 身份和测试租约。启动阶段出现 `runtime-uncertain` 时会保留虚拟机和测试租约，先按[运行包恢复步骤](skills/qemu-guests/references/test-execution.md#运行包与修复)检查，再显式停机。
+
+   若提示 `Guest exited but cleanup is pending`，进程已经退出，记录仍待回收。端口冲突信息包含用途、端口号、系统错误码和可查到的监听进程号。确认冲突已解除后，重试原来的 `stop <profile> --if-launch <原标识> --wait`。原进程已退出时只核验并回收该次启动的记录。不要根据报错中的进程号终止其他程序。
 
    `status` 只读查询当前 QEMU 的实际状态。`launcher_owner` 为 `absent` 且 `phase` 为 `ready` 是正常运行状态。`launcher_owner` 或 `test_owner` 为 `owner-exited` 时，下一次已授权操作会核实遗留工作。启动进程意外退出且虚拟机尚未验收时，禁止借用。核实本轮控制通道和原生身份后可显式停机。保留 `session.guard`、`test-environment.guard` 和 `stop.guard`，文件存在本身不代表有人持锁。升级时已运行的旧客户机继续由原会话管理，下一次正常启动自动切换。
 
