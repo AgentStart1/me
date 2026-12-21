@@ -15,13 +15,6 @@ class LinuxTransport(GuestTransport):
         if runtime:
             data = json.loads(Path(runtime).read_text(encoding='utf-8-sig'))
         else:
-            metadata = self.shell("python3 -c 'import json; print(json.dumps(json.load(open(\"/opt/qemu-guests/appium/runtime.json\")).get(\"classpath\", {})))'")
-            dependencies = json.loads(metadata)
-            for relative in dependencies.values():
-                path = PurePosixPath(relative)
-                if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] != 'assets':
-                    raise ValueError('Prepared guest runtime contains an unsafe classpath entry')
-                self.guest_classpath.append('/opt/qemu-guests/appium/' + str(path))
             data = {'root': '/home/' + config['ssh_user'] + '/.local/share/test-environments/runtime',
                     'java': '/usr/bin/java', 'classpath': []}
         if set(data) - {'appium_port'} != {'root', 'java', 'classpath'}:
@@ -42,6 +35,17 @@ class LinuxTransport(GuestTransport):
         self.classpath = [Path(p).resolve() for p in data['classpath']]
         if any(not p.is_file() for p in self.classpath):
             raise ValueError('A prebuilt Linux runtime classpath file is missing')
+
+    def load_guest_classpath(self):
+        """Run the first SSH probe only after the caller has registered this transport."""
+        metadata = self.shell("python3 -c 'import json; print(json.dumps(json.load(open(\"/opt/qemu-guests/appium/runtime.json\")).get(\"classpath\", {})))'")
+        paths = []
+        for relative in json.loads(metadata).values():
+            path = PurePosixPath(relative)
+            if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] != 'assets':
+                raise ValueError('Prepared guest runtime contains an unsafe classpath entry')
+            paths.append('/opt/qemu-guests/appium/' + str(path))
+        self.guest_classpath = paths
 
     def shell(self, script, data=None):
         if data is not None:

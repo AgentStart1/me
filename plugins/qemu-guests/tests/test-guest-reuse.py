@@ -232,6 +232,104 @@ class ReuseTests(unittest.TestCase):
                 vm.main(['stop', str(self.profile), '--force'])
             self.assertFalse(list(self.home.glob('stop-*')))
 
+    def test_slow_runtime_preparation_cannot_bypass_a_new_reservation(self):
+        config = guest_config.load(self.profile)
+        with patch.object(vm.subprocess, 'Popen', side_effect=AssertionError('unexpected launch')):
+            def dedicate(config):
+                (self.home / 'dedicated.json').write_text('{"scope":"other"}')
+                return config
+
+            with self.assertRaisesRegex(RuntimeError, 'Dedicated'):
+                vm.supervise(config, self.home, False, dedicate)
+            (self.home / 'dedicated.json').unlink()
+            with ExitStack() as resources:
+                def borrow(config):
+                    resources.enter_context(TestEnvironmentOwner(self.home))
+                    return config
+                with self.assertRaisesRegex(RuntimeError, 'lease'):
+                    vm.supervise(config, self.home, False, borrow)
+            unknown = self.home / 'running.json'
+            def publish(config):
+                unknown.write_text('{}')
+                return config
+            with self.assertRaisesRegex(RuntimeError, 'ownership'):
+                vm.supervise(config, self.home, False, publish)
+            self.assertEqual(unknown.read_text(), '{}')
+            self.assertFalse(guest_registry.entries())
+
+    def test_final_launch_holds_the_test_guard_until_pid_publication(self):
+        child = self.supervised_child()
+        write = vm.write_record
+
+        def publish(path, record):
+            if path.name == 'running.json' and record.get('phase') == 'booting':
+                with self.assertRaises(FileExistsError), TestEnvironmentOwner(self.home):
+                    self.fail('Borrower entered the QEMU launch window')
+            write(path, record)
+
+        vm.time.sleep.side_effect = lambda _: setattr(child, 'returncode', 0)
+        with patch.object(vm, 'write_record', side_effect=publish):
+            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
+        self.assertFalse((self.home / 'session.lock').exists())
+
+    def test_scope_change_during_drain_keeps_supervision_until_authorized(self):
+        child = self.supervised_child()
+        dedicated = self.home / 'dedicated.json'
+
+        def tick(_):
+            if not dedicated.is_file():
+                dedicated.write_text('{"scope":"other"}')
+                raise vm.Cancelled(signal.SIGINT)
+            vm.terminate.assert_not_called()
+            self.assertTrue((self.home / 'session.lock').is_dir())
+            dedicated.unlink()
+
+        vm.time.sleep.side_effect = tick
+        with self.assertRaises(vm.Cancelled):
+            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
+        vm.terminate.assert_called_once()
+        self.assertFalse((self.home / 'session.lock').exists())
+
+    def test_authorized_stop_reaches_a_draining_supervisor_after_a_scope_change(self):
+        child = self.supervised_child()
+
+        def tick(_):
+            if vm.time.sleep.call_count == 1:
+                (self.home / 'dedicated.json').write_text('{"scope":"next"}')
+                raise vm.Cancelled(signal.SIGINT)
+            self.assertEqual(vm.time.sleep.call_count, 2, 'authorized stop was ignored')
+            vm.terminate.assert_not_called()
+            current = vm.read_record(self.home)
+            with patch.dict(os.environ, QEMU_GUEST_SCOPE='next'), \
+                    patch.object(vm, 'state', return_value=('ready', current)):
+                vm.main(['stop', str(self.profile), '--force'])
+
+        vm.time.sleep.side_effect = tick
+        with self.assertRaises(vm.Cancelled):
+            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
+        vm.terminate.assert_called_once()
+        child.stdin.write.assert_not_called()
+        self.assertFalse((self.home / 'session.lock').exists())
+
+    def test_supervisor_cancel_after_unanswered_acpi_still_stops_its_own_guest(self):
+        child = self.supervised_child()
+
+        def tick(_):
+            if vm.time.sleep.call_count == 1:
+                record = vm.read_record(self.home)
+                vm.write_record(self.home / ('stop-' + record['token'] + '.json'), {'force': False})
+                return
+            self.assertEqual(vm.time.sleep.call_count, 2, 'cancel was lost behind an ACPI request')
+            child.stdin.write.assert_called_once_with(b'system_powerdown\n')
+            raise vm.Cancelled(signal.SIGINT)
+
+        vm.time.sleep.side_effect = tick
+        with self.assertRaises(vm.Cancelled):
+            vm.supervise(dict(guest_config.load(self.profile), qmp_port=None), self.home, False)
+        vm.terminate.assert_called_once()
+        child.stdin.write.assert_called_once()
+        self.assertFalse((self.home / 'session.lock').exists())
+
     def test_status_and_start_fail_closed_on_unknown_ownership(self):
         for original in ('{}', 'null', 'not JSON'):
             with self.subTest(original=original):
@@ -646,6 +744,8 @@ class PackageTests(unittest.TestCase):
             self.install(['libfaketime', 'python3-tk', 'libfaketime'])
         writes = [args for args in self.commands() if args[0] == 'sudo']
         self.assertEqual(len(writes), 1)
+        self.assertRegex(writes[0][writes[0].index('-c') + 1],
+                         r'^"\$@" && /usr/bin/mkdir -m 700 -- /run/qemu-guests-apt\.[0-9a-f]{32}$')
         self.assertEqual(writes[0][-2:], ['install', 'libfaketime'])
         self.assertIn('--no-remove', writes[0])
         self.assertIn('--no-upgrade', writes[0])

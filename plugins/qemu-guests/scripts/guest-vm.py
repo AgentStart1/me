@@ -13,9 +13,11 @@ import time
 import uuid
 
 from guest_config import load, verify_inputs
+import guest_lease
+import guest_session
 from guest_seed import prepare_seed
 from guest_registry import register, state
-from guest_reuse import (check_endpoints, check_idle, check_installation, check_registration, check_scope,
+from guest_reuse import (check_endpoints, check_installation, check_registration, check_scope, completion_check,
                          installation_record, required_packages)
 from guest_packages import ensure_packages
 from test_cli_lifecycle import CliSignalScope
@@ -132,10 +134,10 @@ def runtime_checks(config, home):
     return packages
 
 
-def reserve_if_idle(owner, home):
+def reserve_if_idle(owner, home, verify=None):
     try:
-        owner.acquire_lease(home)
-    except FileExistsError:
+        owner.acquire_lease(home, verify)
+    except (FileExistsError, guest_lease.ScopeUnavailable):
         if owner.path is not None:
             raise  # Failure publishing our own reservation, not contention.
         return False
@@ -150,7 +152,7 @@ def prepare_runtime(config, home, packages, owner):
         if not reserve_if_idle(owner, home) or any(home.glob('stop-*.json')):
             return 1
         transport = GuestTransport(config, home / 'session')
-        owner.callback(transport.close)
+        owner.own_transport(transport)
         ensure_packages(transport, packages, owner)
         return 0
 
@@ -174,7 +176,7 @@ def recovery_notice(message):
         pass  # A closed diagnostic pipe must not abandon a live guest.
 
 
-def drain_guest(home, record, child, runtime_owner):
+def drain_guest(home, record, child, runtime_owner, config, stopping):
     """Serialize supervisor cancellation with borrowers, including remote writes.
 
     A retained startup lease also needs explicit stop after recovery.
@@ -192,20 +194,31 @@ def drain_guest(home, record, child, runtime_owner):
         # Close admission before waiting. Do not invalidate the running
         # identity needed for a current borrower's final verified cleanup.
         (home / 'session.lock/draining').touch()
-    stopping = False
+    next_probe = 0
     while child.poll() is None:
         try:
-            if not recovery or request.exists():
+            # A local cancellation can still stop this supervisor's own guest
+            # after an unanswered ACPI request, but only with current authority.
+            if not recovery:
                 with TestEnvironmentOwner() as owner:
-                    if reserve_if_idle(owner, home):
-                        if not recovery or json.loads(request.read_text()).get('force'):
-                            terminate(record)
-                            child.wait(timeout=15)
-                            return
-                        if not stopping:
-                            child.stdin.write(b'system_powerdown\n')
-                            child.stdin.flush()
-                            stopping = True
+                    verify = None
+                    if time.monotonic() >= next_probe:
+                        verify = completion_check(config)
+                        next_probe = time.monotonic() + 5
+                    if reserve_if_idle(owner, home, verify):
+                        terminate(record)
+                        child.wait(timeout=15)
+                        return
+            if request.exists():
+                force = guest_session.stop_order(home, record['token'])
+                if force:
+                    terminate(record)
+                    child.wait(timeout=15)
+                    return
+                if force is False and not stopping:
+                    child.stdin.write(b'system_powerdown\n')
+                    child.stdin.flush()
+                    stopping = True
             time.sleep(.2)
         except Cancelled:
             # A repeated cancellation is not evidence of dpkg completion.
@@ -256,28 +269,38 @@ def private_home(home):
             raise
 
 
-def supervise(config, home, installing):
+def supervise(config, home, installing, prepare=None):
     """Hold a per-VM lease for the entire foreground session; never adopt a process."""
     with defer_cancellation():
         private_home(home)
-    lease = home / 'session.lock'
+    with guest_lease.guard(home / guest_lease.SESSION):
+        with defer_cancellation():
+            guest_session.recover(config, home)
+        if prepare:
+            config = prepare(config)
+            # Runtime preparation may take minutes. New scopes, stop requests
+            # and ownership records are authoritative before any VM mutation.
+            with defer_cancellation():
+                guest_session.recover(config, home)
+        _supervise(config, home, installing)
+
+
+def _supervise(config, home, installing):
     child = None
     record = None
     token = uuid.uuid4().hex
     acquired = False
     runtime_owner = None
+    stopping = False
     try:
         with defer_cancellation():
-            lease.mkdir()
+            guest_lease.create(home / guest_lease.SESSION, token)
             acquired = True
-            write_record(lease / 'owner.json', {'pid': os.getpid(), 'identity': identity(os.getpid()), 'token': token})
-        check_idle(home)
-        if (home / 'running.json').exists():
-            raise RuntimeError('Retained VM ownership record; inspect status before recovery')
         check_registration(config, home)
         check_endpoints(config)
         packages = ()
         if installing:
+            guest_session.initializing(home, token)
             initialize(config, home)
         else:
             check_installation(config, home)
@@ -285,11 +308,11 @@ def supervise(config, home, installing):
                     and not (home / 'known_hosts').is_file()):
                 raise ValueError('Missing pinned host key for installed guest; inspect before reconnecting')
             packages = runtime_checks(config, home)
-        register(config, home)
         # Interrupted installations keep their seed attached when resumed.
         boot_install = not (home / 'installed.json').exists()
         with open(home / 'qemu.log', 'ab') as qemu_log:
-            with defer_cancellation():
+            with guest_session.launch_slot(home, token) as launch:
+                register(config, home)
                 child = subprocess.Popen(arguments(config, home, boot_install, first_boot=installing), stdin=subprocess.PIPE,
                                          stdout=qemu_log, stderr=qemu_log, env=process_environment(config),
                                          start_new_session=os.name != 'nt',
@@ -297,7 +320,7 @@ def supervise(config, home, installing):
                 native = identity(child.pid)
                 if native is None:
                     raise RuntimeError('QEMU exited during launch; see qemu.log')
-                record = {'pid': child.pid, 'identity': native, 'token': token, 'phase': 'booting'}
+                record = {'pid': child.pid, 'identity': native, 'token': token, 'launch': launch, 'phase': 'booting'}
                 write_record(home / 'running.json', record)
             deadline = time.monotonic() + config['timeout']
             macos_driver = None
@@ -306,7 +329,6 @@ def supervise(config, home, installing):
                 macos_driver = RecoveryInstaller(config, home, record)
             next_probe = 0
             next_machine_probe = 0
-            stopping = False
             accepted = False
             runtime_failure = None
             reboot_count = 0
@@ -323,12 +345,15 @@ def supervise(config, home, installing):
                         # reset failures. Never retry crashes or boot installer
                         # media ahead of the retained disk after the first boot.
                         child.stdin.close()
-                        with defer_cancellation():
+                        with guest_session.launch_slot(home, token, record) as launch:
+                            if launch is None:
+                                stopping = True
+                                break
                             child = subprocess.Popen(arguments(config, home, True, first_boot=False), stdin=subprocess.PIPE,
                                 stdout=qemu_log, stderr=qemu_log, env=process_environment(config),
                                 start_new_session=os.name != 'nt',
                                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
-                            record = {**record, 'pid': child.pid, 'identity': identity(child.pid)}
+                            record = {**record, 'pid': child.pid, 'identity': identity(child.pid), 'launch': launch}
                             if record['identity'] is None:
                                 raise RuntimeError('QEMU exited during installer cold boot')
                             write_record(home / 'running.json', record)
@@ -338,8 +363,11 @@ def supervise(config, home, installing):
                         continue
                     break
                 if request_path.exists():
-                    request = json.loads(request_path.read_text())
-                    if request.get('force'):
+                    force = guest_session.stop_order(home, token)
+                    if force is None:
+                        time.sleep(.2)
+                        continue
+                    if force:
                         stopping = True
                         terminate(record)
                         child.wait(timeout=15)
@@ -419,24 +447,12 @@ def supervise(config, home, installing):
             if child is not None:
                 if child.poll() is None:
                     if record is not None:
-                        drain_guest(home, record, child, runtime_owner)
+                        drain_guest(home, record, child, runtime_owner, config, stopping)
                     else:
                         child.kill()
                 child.wait(timeout=15)
             if acquired:
-                owner_path = lease / 'owner.json'
-                if owner_path.exists() and json.loads(owner_path.read_text()).get('token') != token:
-                    raise RuntimeError('Session lease changed during cleanup; inspect retained state')
-                if record is not None:
-                    if (home / 'running.json').exists():
-                        retained = read_record(home)
-                        if not isinstance(retained, dict) or retained.get('token') != token:
-                            raise RuntimeError('Running guest changed during cleanup; inspect retained state')
-                    (home / 'running.json').unlink(missing_ok=True)
-                    (home / ('stop-' + token + '.json')).unlink(missing_ok=True)
-                (lease / 'draining').unlink(missing_ok=True)
-                owner_path.unlink(missing_ok=True)
-                lease.rmdir()
+                guest_session.finish(home, token)
 
 
 def main(argv=None):
@@ -473,39 +489,44 @@ def main(argv=None):
                               'pid': record['pid'] if record else None,
                               'dedicated': (home / 'dedicated.json').exists(),
                               'draining': (home / 'session.lock/draining').exists(),
+                              'supervisor_owner': guest_lease.owner_status(home / guest_lease.SESSION),
+                              'test_owner': guest_lease.owner_status(home / guest_lease.TEST),
                               'test_lease': (home / 'test-environment.lock').exists()}))
         else:
             check_scope(home)
+            if phase == 'recovery-required':
+                with guest_lease.guard(home / guest_lease.SESSION):
+                    if guest_session.recover(config, home):
+                        print('Recovered abandoned guest reservation. No stop signal was sent.')
+                        return
             if record is None or phase not in {'booting', 'ready', 'paused', 'stopping', 'runtime-uncertain'}:
                 raise RuntimeError('No verified supervised guest; inspect retained state before recovery')
             # Serialize the stop request with tests. A new test also checks for a pending stop.
-            with TestEnvironmentOwner(home):
-                current_phase, current = state(config)
-                if current != record or current_phase != phase:
-                    raise RuntimeError('Guest ownership or state changed; refusing stop')
-                request = home / ('stop-' + record['token'] + '.json')
-                # The supervisor removes running.json before consuming its
-                # final request. Complete the other half of that handoff if
-                # the child exited between the ownership check and publication.
-                with defer_cancellation():
-                    write_record(request, {'force': args.force})
+            with TestEnvironmentOwner() as owner:
+                owner.acquire_lease(home, completion_check(config))
+                # The stop writer and the final removal of running.json form
+                # one handoff, including sudden death just after publication.
+                with guest_lease.guard(home / guest_lease.STOP), defer_cancellation():
+                    current_phase, current = state(config)
+                    if current != record or current_phase != phase:
+                        raise RuntimeError('Guest ownership or state changed; refusing stop')
+                    request = home / ('stop-' + record['token'] + '.json')
+                    write_record(request, {'force': args.force, 'publisher': owner.token,
+                                           'scope': guest_lease.scope_id(home, issuing=True)})
+                    # Older supervisors do not take the stop guard.
                     published = read_record(home)
                     if published is None or published['token'] != record['token']:
                         request.unlink(missing_ok=True)
             print('Stop requested; the supervising session will report completion.')
         return
-    check_idle(home)
     if args.action == 'run' and not home.is_dir():
         raise ValueError('No initialized disk; run install first')
-    if (home / 'session.lock').exists() or (home / 'running.json').exists():
-        raise RuntimeError('Active or retained work session; inspect ownership before recovery')
     from whpx_runtime import prepare
-    config = prepare(config)
     def cancel(number, _frame):
         raise Cancelled(number)
     for number in signals():
         signal.signal(number, cancel)
-    supervise(config, home, args.action == 'install')
+    supervise(config, home, args.action == 'install', prepare)
 
 
 if __name__ == '__main__':

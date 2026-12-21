@@ -94,8 +94,10 @@ class LinuxTransportTests(unittest.TestCase):
             LinuxTransport({'ssh_user': 'test', 'access_key': 'fixture', 'ssh_port': 2222}, self.root, self.runtime)
 
     def test_initialized_guest_supplies_prebuilt_classpath_without_operator_override(self):
-        with patch.object(LinuxTransport, 'shell', return_value=b'{"example:native:1.0":"assets/native.jar"}'):
+        with patch.object(LinuxTransport, 'shell', return_value=b'{"example:native:1.0":"assets/native.jar"}') as ssh:
             transport = LinuxTransport({'ssh_user': 'test', 'access_key': 'fixture', 'ssh_port': 2222}, self.root)
+            ssh.assert_not_called()
+            transport.load_guest_classpath()
         self.assertEqual(transport.java, '/usr/bin/java')
         self.assertEqual(transport.classpath, [])
         self.assertEqual(transport.guest_classpath, ['/opt/qemu-guests/appium/assets/native.jar'])
@@ -103,7 +105,8 @@ class LinuxTransportTests(unittest.TestCase):
     def test_initialized_guest_cannot_escape_its_bundled_native_asset_directory(self):
         with patch.object(LinuxTransport, 'shell', return_value=b'{"example:native:1.0":"../outside.jar"}'):
             with self.assertRaisesRegex(ValueError, 'unsafe classpath'):
-                LinuxTransport({'ssh_user': 'test', 'access_key': 'fixture', 'ssh_port': 2222}, self.root)
+                transport = LinuxTransport({'ssh_user': 'test', 'access_key': 'fixture', 'ssh_port': 2222}, self.root)
+                transport.load_guest_classpath()
 
     def test_shallow_runtime_root_is_rejected(self):
         config = json.loads(self.runtime.read_text()); config['root'] = '/home'

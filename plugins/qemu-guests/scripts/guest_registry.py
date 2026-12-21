@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 
+from guest_lease import SESSION, session_owner
 from process_identity import identity, write_record
 
 
@@ -72,7 +73,7 @@ def state(item):
         if (not record['identity'] or not re.fullmatch(r'[a-zA-Z0-9_-]+', record['token'])
                 or identity(record['pid']) != record['identity']):
             return 'recovery-required', None
-        owner = json.loads((home / 'session.lock/owner.json').read_text())
+        owner = session_owner(home / SESSION, record)
         if (not owner['identity'] or owner['token'] != record['token']
                 or identity(owner['pid']) != owner['identity']):
             return 'recovery-required', record

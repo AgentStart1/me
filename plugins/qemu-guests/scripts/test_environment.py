@@ -62,12 +62,16 @@ def run(config, command, owner=None):
                 transport = LinuxTransport(guest, temporary, runtime)
             else:
                 transport = GuestTransport(guest, temporary)
-            owner.callback(transport.close)
+            owner.own_transport(transport)
             owner.checkpoint()
+            if guest['os'] == 'ubuntu' and not runtime:
+                transport.load_guest_classpath()
+                owner.checkpoint()
             if packages:
                 ensure_packages(transport, packages, owner)
                 owner.checkpoint()
             port = free_port()
+            owner.mark_work('appium')
             transport.forward(['-L', f'127.0.0.1:{port}:127.0.0.1:{getattr(transport, "appium_port", 4723)}'])
             owner.checkpoint()
             upstream = f'http://127.0.0.1:{port}'

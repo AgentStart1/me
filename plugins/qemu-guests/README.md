@@ -115,7 +115,7 @@ Ubuntu seed 只携带小型 cloud-init 文本，从只读 seed 介质解包离�
 
 ### 初始化兼容性
 
-- 注册标识跟随 `state_dir`，改名、旧任务编号和历史创建者不限制复用。操作者可在状态目录放置 `dedicated.json` 限定作用域。活动租约、遗留进程记录和归属不明的资源保留待查。
+- 注册标识跟随 `state_dir`，改名、旧任务编号和历史创建者不限制复用。操作者可在状态目录放置 `dedicated.json` 限定作用域。工作客户机在下次操作时[核实并回收中断的租约](skills/qemu-guests/references/work-guests.md#持锁进程退出后)，活动租约和归属不明的资源继续保留。
 - 默认 SSH 验收按回环地址和端口固定主机密钥。更换已注册端口前，先核实同一客户机密钥并在私有 `known_hosts` 中为新端口配置记录。缺少记录时恢复原端口，不删除已有密钥。
 - `run --requirements` 和 Appium 测试入口使用同一份初始化比较逻辑。旧磁盘保留原记录，检查 OS、介质和图形后端。新记录还绑定 x86_64 架构、图形模式及 Appium 归档摘要。Appium、Java、初始化桌面尺寸、环境依赖、classpath 或客户机钩子不兼容时使用独立状态目录。宿主准备命令、其他平台声明和测试参数可独立变化。
 - 只改变 Ubuntu 运行包时，锁内检查实际安装状态，按[运行包规则](skills/qemu-guests/references/test-execution.md#运行包与修复)补齐可信缺项。也可在 `run` 或原生测试入口重复指定 `--package`。不卸载多余包，不重写原始初始化记录。新增包成功后仍须验证应用实际能力。
@@ -186,7 +186,9 @@ SSH 传输即使某个停止失败，也尝试停止每条自有隧道，随后�
    python scripts/guest-vm.py run /path/to/ubuntu.json
    ```
 
-   停止请求 ACPI 关机，监督终端报告完成。`stop --force` 只终止该会话已验证原生 QEMU，仍受测试租约约束。Ctrl+C 取消监督器时，等待借用方释放租约后再强制停止自有 QEMU。如果启动时安装结果不明，监督器会保留客户机并报告 `runtime-uncertain`，先按[运行包恢复步骤](skills/qemu-guests/references/test-execution.md#运行包与修复)检查，再显式请求停机。监督器被强制终止时，移除保留锁或进程记录前检查所记录原生进程。
+   停止请求 ACPI 关机，监督终端报告完成。`stop --force` 只终止该会话已验证原生 QEMU，仍受测试租约约束。Ctrl+C 取消监督器时，等待借用方释放租约后再强制停止自有 QEMU。如果启动时安装结果不明，监督器会保留客户机并报告 `runtime-uncertain`，先按[运行包恢复步骤](skills/qemu-guests/references/test-execution.md#运行包与修复)检查，再显式请求停机。
+
+   监督器意外退出后先查 `status`。`supervisor_owner` 和 `test_owner` 单独报告持有者状态。`owner-exited` 表示原进程已退出，仍须核对它留下的工作。正常执行已获授权的 `run` 或 `stop` 即可触发恢复。仍在运行的孤立 QEMU 不会被接管或终止。请保留 `session.guard`、`test-environment.guard` 和 `stop.guard`，文件存在本身不代表有人持锁。
 
 从独立终端连接宿主测试与客户机服务。隧道、macOS 桌面准备和测试运行器都要求客户机就绪、专用范围匹配且无待处理的停止请求。隧道独占测试租约，先结束客户端会话，再用 Ctrl+C 关闭隧道并释放租约。
 

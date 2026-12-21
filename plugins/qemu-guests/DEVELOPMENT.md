@@ -14,6 +14,7 @@ skill 入口负责通用的环境选择、使用项目的独立性、构建位�
 
 ```bash
 python tests/test-guest-reuse.py
+python tests/test-guest-recovery.py
 python tests/test-native-test.py
 ```
 
@@ -112,6 +113,10 @@ Windows Docker CLI 代理通过虚拟机 Go 测试与原生构建，并构建 Li
 ## 并发工作虚拟机控制器
 
 `guest_config.py` 独立于 Alpine shell profile 验证 JSON profile。`guest_seed.py` 使用 pycdlib 从 `templates/guests/` 渲染私有无人值守介质。`guest-vm.py` 以状态目录租约监督前台原生 QEMU 进程，信号延迟处理覆盖进程创建与记录发布。停止请求携带会话 token；清理失败保留归属证据。工作虚拟机不获取 Alpine 后端预留。
+
+工作客户机的互斥和恢复证据由 `guest_lease.py` 分开管理。Windows 使用 `msvcrt.locking`，Linux 使用 `flock`。持锁期间保持同一文件句柄，按监督锁、测试锁、停止发布锁的顺序取得需要的锁。监督锁和测试锁竞争时立即返回。监督器收尾等停止请求写完再移除进程记录。用同目录重命名发布完整租约和提交释放，记录变更使用原子替换。释放后残留的元数据清理失败单独提示。新的副作用必须先写入工作类型，未提供完成核验的类型默认保留。`guest_session.py` 为每次启动和安装冷启动生成独立标识，防止旧 PID 记录覆盖新进程的创建窗口。`guest_recovery.py` 只检查当前受监督客户机，不执行恢复性写入。恢复探针和测试共用传输子进程登记，读操作响应取消。
+
+`tests/test-guest-recovery.py` 通过独立进程直接退出、并发重试和模拟 SSH 验证按需恢复。Linux 还在临时目录运行实际 shell 条件，检查安装命令的成功标记和原生服务的完成证据。`QEMU_TEST_ACCEL` 显式启用的 `tests/test-work-guests.py` 另用两台临时空盘虚拟机验证独立停机、监督器异常退出和回收，使用前确认测试端口空闲。
 
 监听检查绑定受监督的 `Popen` 子进程。Linux 正常退出期间可能在前次 `poll()` 与 `/proc/PID/fd` 扫描之间失去描述符访问权限；只有重新 `poll()` 确认该子进程已结束，才将扫描异常解释为未就绪，让主循环按真实退出码处理。活进程的访问错误仍向上传播，不据此猜测退出或放宽归属核验。`tests/test-work-guests.py` 覆盖退出竞态和活进程权限错误。
 

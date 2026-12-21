@@ -24,6 +24,7 @@ def connect(config, owner):
         transport = GuestTransport(config, logs)
         owner.callback(transport.close)
         port = config['appium']['host_port']
+        owner.mark_work('appium')
         tunnel = transport.forward(['-L', f'127.0.0.1:{port}:127.0.0.1:4723'])
         print(f'Appium endpoint: http://127.0.0.1:{port}', flush=True)
         status = owner.wait(tunnel)

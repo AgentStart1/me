@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import shlex
 import sys
-import uuid
 
 from guest_config import load
 from guest_packages import ensure_packages
@@ -45,7 +44,7 @@ def run(args, owner):
         session = guest_reuse.reserve_guest(owner, config)
         output.mkdir(mode=0o700)
         transport = GuestTransport(config, output / 'transport')
-        owner.callback(transport.close)
+        owner.own_transport(transport)
 
         def checked_command(command):
             if guest_reuse.ready_record(config) != session:
@@ -59,7 +58,7 @@ def run(args, owner):
         ensure_packages(transport, args.package, owner)
         owner.checkpoint()
         # Know the exact target even if SSH loses the mkdir acknowledgement.
-        token = uuid.uuid4().hex
+        token = owner.token
         root = '/tmp/qemu-test.' + token
         unit = 'qemu-test-' + token + '.service'
         recovery = output / 'recovery.json'
@@ -73,11 +72,14 @@ def run(args, owner):
                     raise RuntimeError('Native test unit is still present')
             if reports_pending:
                 raise RuntimeError('Report transfer incomplete; preserve the private guest directory')
+            if not owner.cleanup_uncertain:
+                owner.mark_work('native-cleanup')
             shell(f'rm -rf -- {root}')
             recovery.unlink(missing_ok=True)
 
         create = checked_command(f'mkdir -m 700 -- {root} && printf %s {root}')
         write_record(recovery, {'directory': root, 'unit': unit})
+        owner.mark_work('native-staging')
         with owner.guest_mutation():
             if transport.run(create, timeout=30).strip() != root.encode():
                 raise RuntimeError('Unconfirmed private guest directory')
@@ -101,9 +103,11 @@ def run(args, owner):
                    '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR=' + root + '/runtime',
                    *args.command]
         shell(f'mkdir -m 700 {root}/runtime')
+        owner.mark_work('native')
         reports_pending = True
         raw_status = shell(f'cd {root} || exit 1\n' + shlex.join(command)
-                           + ' </dev/null >stdout.log 2>stderr.log\nprintf "%d" "$?"', args.timeout + 60)
+                           + ' </dev/null >stdout.log 2>stderr.log\nrc=$?\n'
+                           + 'mkdir -m 700 -- .finished && printf "%d" "$rc"', args.timeout + 60)
         if not re.fullmatch(rb'[0-9]{1,3}', raw_status) or int(raw_status) > 255:
             raise RuntimeError('Invalid native test exit status')
         status = int(raw_status)

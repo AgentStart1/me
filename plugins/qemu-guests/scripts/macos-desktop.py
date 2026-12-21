@@ -139,6 +139,7 @@ def run(action, config, plan, force_repair=False, owner=None):
 
     with owner:
         record = guest_reuse.reserve_guest(owner, config)
+        owner.mark_work('macos-desktop')
         output.mkdir(mode=0o700, exist_ok=True)
         owner.on_drained(publish)
         write_record(state, {'phase': 'checking', 'plan_sha256': plan.digest})

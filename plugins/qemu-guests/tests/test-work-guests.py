@@ -252,6 +252,26 @@ class GuestTests(unittest.TestCase):
             vm.supervise(config, home, False)
         self.assertEqual((lease / 'owner.json').read_text(), 'preserve')
 
+    def test_late_stop_prevents_an_installer_cold_boot(self):
+        config = {**self.config(), 'os': 'windows', 'install_reboots': 1}
+        home = self.root / 'pending-stop'
+        home.mkdir()
+        (home / 'disk.qcow2').touch()
+        (home / 'installation.json').write_text(json.dumps({'os': 'windows', 'media_sha256': config['media_sha256']}))
+
+        def publish_stop():
+            token = vm.read_record(home)['token']
+            vm.write_record(home / f'stop-{token}.json', {'force': True})
+
+        child = Mock(returncode=0, pid=12345)
+        child.poll.return_value = 0
+        child.stdin.close.side_effect = publish_stop
+        with patch.object(vm.subprocess, 'Popen', return_value=child) as start, \
+                patch.object(vm, 'identity', return_value='fixture'):
+            vm.supervise(config, home, False)
+        start.assert_called_once()
+        self.assertFalse(list(home.glob('stop-*')))
+
     def test_paused_machine_is_not_published_ready_and_can_be_stopped(self):
         config = self.config(graphical=True, qmp_port=23411)
         home = self.root / 'paused'; home.mkdir()
@@ -326,6 +346,23 @@ class GuestTests(unittest.TestCase):
         self.assertFalse((home / 'session.lock').exists())
         self.assertIsNone(sessions[1][0].poll(), 'Stopping one VM stopped another')
         self.assertTrue(vm.alive(vm.read_record(sessions[1][1])))
+        # Crash only this temporary supervisor. Its fixture child may outlive
+        # stdin; end that known child ourselves before testing automatic release.
+        second, home, profile = sessions[1]
+        record = vm.read_record(home)
+        second.kill()
+        second.wait(timeout=10)
+        if vm.alive(record):
+            vm.terminate(record)
+        deadline = time.monotonic() + 10
+        while vm.alive(record) and time.monotonic() < deadline:
+            time.sleep(.1)
+        self.assertFalse(vm.alive(record))
+        subprocess.run([sys.executable, str(SCRIPTS / 'guest-vm.py'), 'stop', str(profile)],
+                       check=True, stdout=subprocess.DEVNULL, timeout=20)
+        self.assertFalse((home / 'session.lock').exists())
+        self.assertFalse((home / 'running.json').exists())
+        self.assertTrue((home / 'disk.qcow2').is_file())
 
     @staticmethod
     def cleanup_session(process, home):

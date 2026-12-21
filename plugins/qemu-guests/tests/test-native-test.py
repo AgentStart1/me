@@ -58,12 +58,17 @@ class NativeTests(unittest.TestCase):
         self.commands.append(line)
         if line.startswith('mkdir -m 700 -- '):
             self.root = line.split()[4]
+            record = json.loads((self.lock / 'owner.json').read_text())
+            self.assertEqual(record['work']['kind'], 'mutation')
+            self.assertEqual(self.root, '/tmp/qemu-test.' + record['token'])
             self.assertRegex(self.root, r'^/tmp/qemu-test\.[0-9a-f]{32}$')
             self.assertEqual(json.loads((self.output / 'recovery.json').read_text())['directory'], self.root)
             return self.root.encode()
         if line.startswith('sha256sum '):
             return hashlib.sha256(b'prebuilt').hexdigest().encode()
         if line.startswith('cd '):
+            self.assertEqual(json.loads((self.lock / 'owner.json').read_text())['work']['kind'], 'native')
+            self.assertIn('mkdir -m 700 -- .finished', line)
             return str(self.status).encode()
         if line.startswith('if test -f '):
             name = line.split()[3].split('/')[-1]

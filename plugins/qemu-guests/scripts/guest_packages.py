@@ -57,6 +57,15 @@ def plan_guard(additions):
             '-o', 'DPkg::Pre-Install-Pkgs::=' + command]
 
 
+def installed_packages(inventory):
+    installed = set()
+    for line in inventory.decode().splitlines():
+        name, arch, status = line.split('\t')
+        if arch in {'amd64', 'all'} and status in {'install ok installed', 'hold ok installed'}:
+            installed.add(name)
+    return installed
+
+
 def ensure_packages(transport, packages, owner):
     """Check the real guest each time. Never write a receipt or uninstall extras."""
     requested = set(validate({'packages': list(packages)}, 'ubuntu', True)['packages'])
@@ -69,12 +78,7 @@ def ensure_packages(transport, packages, owner):
 
     def absent():
         inventory = execute('dpkg-query', '-W', r'-f=${Package}\t${Architecture}\t${Status}\n')
-        installed = set()
-        for line in inventory.decode().splitlines():
-            name, arch, status = line.split('\t')
-            if arch in {'amd64', 'all'} and status in {'install ok installed', 'hold ok installed'}:
-                installed.add(name)
-        return requested - installed
+        return requested - installed_packages(inventory)
 
     if execute('dpkg', '--print-architecture').strip() != b'amd64':
         raise RuntimeError('Ubuntu runtime requires amd64')
@@ -87,8 +91,12 @@ def ensure_packages(transport, packages, owner):
     additions = _plan(plan, missing)
     print('Ubuntu runtime additions: ' + ', '.join(sorted(additions)), flush=True)
     guard = plan_guard(additions)
-    with owner.guest_mutation():
-        execute('sudo', '-n', 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', '-y',
+    # Only the original, successful transaction can publish this short-lived
+    # root-owned completion marker. It is never a substitute for dpkg checks.
+    commit = f'"$@" && /usr/bin/mkdir -m 700 -- /run/qemu-guests-apt.{owner.token}'
+    with owner.guest_mutation('apt', packages=sorted(requested)):
+        execute('sudo', '-n', 'env', 'DEBIAN_FRONTEND=noninteractive', '/bin/sh', '-c', commit, 'apt',
+                'apt-get', '-y',
                 *guard, *options, timeout=300)
         if execute('dpkg', '--audit').strip() or absent():
             raise RuntimeError('Ubuntu runtime package verification failed after one installation attempt')

@@ -1,26 +1,15 @@
 """Checks shared by the work VM supervisor and the test entry points."""
 import json
-import os
 from pathlib import Path
 import re
 import socket
 import subprocess
 
 from guest_desktop import validate
+from guest_lease import check_scope
 from guest_registry import registered, state
+from guest_recovery import verified_completion
 from process_identity import owns_listeners
-
-
-def check_scope(home):
-    """A name or an old task id never grants or denies exclusive access."""
-    try:
-        marker = json.loads((home / 'dedicated.json').read_text(encoding='utf-8'))
-    except FileNotFoundError:
-        return
-    if (not isinstance(marker, dict) or set(marker) != {'scope'}
-            or not isinstance(marker['scope'], str) or not marker['scope'].strip()
-            or marker['scope'] != os.environ.get('QEMU_GUEST_SCOPE')):
-        raise RuntimeError('Dedicated guest: operator scope is missing or does not match')
 
 
 def check_idle(home):
@@ -151,18 +140,25 @@ def required_packages(home, requested, system):
     return tuple(requested['desktop']['packages'])
 
 
+def completion_check(config):
+    return lambda record: verified_completion(config, record, ready_record)
+
+
 def reserve_guest(owner, config):
     """Keep admission and every guest operation inside the caller's lease."""
     home = Path(config['state_dir'])
     if owner.path is None:
-        owner.acquire_lease(home)
+        owner.acquire_lease(home, completion_check(config))
     elif owner.path != home / 'test-environment.lock':
         raise RuntimeError('Test reservation belongs to a different guest')
     owner.checkpoint()
     # The active borrower still needs ready_record() for report collection.
     if (home / 'session.lock/draining').exists():
         raise RuntimeError('Guest supervisor is draining; refusing a new test')
-    return ready_record(config)
+    record = ready_record(config)
+    if isinstance(record, dict) and 'token' in record:
+        owner.bind_guest(record['token'], config.get('ssh_user'))
+    return record
 
 
 def ready_record(config):
