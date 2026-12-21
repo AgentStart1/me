@@ -1,36 +1,19 @@
 #!/usr/bin/env python3
 """Run a foreground Ubuntu test with prebuilt files in a private user service."""
 import argparse
-import hashlib
 from pathlib import Path
-import re
 import shlex
 import sys
 
 from guest_config import load
 from guest_packages import ensure_packages
+from guest_reports import collect, digest, manifest, validate_files, verify_delivery
 import guest_reuse
 from process_identity import write_record
 from test_cleanup_diagnostics import report_cleanup
 from test_cli_lifecycle import CliSignalScope
 from test_environment_owner import TestEnvironmentOwner
 from test_guest_transport import GuestTransport
-
-
-def digest(path):
-    with path.open('rb') as source:
-        return hashlib.file_digest(source, 'sha256').hexdigest()
-
-
-def validate_files(sources, reports):
-    names = [source.name for source in sources] + reports + ['stdout.log', 'stderr.log', 'transport-error.log', 'exit-code.txt', 'runtime', 'recovery.json']
-    if (any(not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._+-]*', name) or name.endswith('.')
-            or re.fullmatch(r'(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])', name.partition('.')[0])
-            for name in names)
-            or len({name.lower() for name in names}) != len(names)):
-        raise ValueError('Use distinct simple file names for native artifacts and reports')
-    if any(not source.is_file() for source in sources):
-        raise ValueError('Provide prebuilt regular files')
 
 
 def run(args, owner):
@@ -46,9 +29,12 @@ def run(args, owner):
         transport = GuestTransport(config, output / 'transport')
         owner.own_transport(transport)
 
-        def checked_command(command):
+        def verify():
             if guest_reuse.ready_record(config) != session:
                 raise RuntimeError('Guest session changed during native test')
+
+        def checked_command(command):
+            verify()
             return [*transport.ssh(), transport.target, command]
 
         def shell(command, timeout=30):
@@ -59,10 +45,11 @@ def run(args, owner):
         owner.checkpoint()
         # Know the exact target even if SSH loses the mkdir acknowledgement.
         token = owner.token
-        root = '/tmp/qemu-test.' + token
-        unit = 'qemu-test-' + token + '.service'
+        plan = manifest(token, output, args.report)
+        root, unit = plan['directory'], plan['unit']
         recovery = output / 'recovery.json'
         reports_pending = False
+        delivered = {}
 
         def cleanup():
             active = f'systemctl --user list-units --all --no-legend --plain {unit}'
@@ -72,13 +59,15 @@ def run(args, owner):
                     raise RuntimeError('Native test unit is still present')
             if reports_pending:
                 raise RuntimeError('Report transfer incomplete; preserve the private guest directory')
+            if delivered:
+                verify_delivery(output, plan, delivered)
             if not owner.cleanup_uncertain:
-                owner.mark_work('native-cleanup')
+                owner.mark_work('native-cleanup', **delivered)
             shell(f'rm -rf -- {root}')
             recovery.unlink(missing_ok=True)
 
         create = checked_command(f'mkdir -m 700 -- {root} && printf %s {root}')
-        write_record(recovery, {'directory': root, 'unit': unit})
+        write_record(recovery, plan)
         owner.mark_work('native-staging')
         with owner.guest_mutation():
             if transport.run(create, timeout=30).strip() != root.encode():
@@ -103,30 +92,15 @@ def run(args, owner):
                    '-u', 'DISPLAY', '-u', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR=' + root + '/runtime',
                    *args.command]
         shell(f'mkdir -m 700 {root}/runtime')
-        owner.mark_work('native')
+        owner.mark_work('native', reports=args.report, destination=plan['destination'])
         reports_pending = True
         raw_status = shell(f'cd {root} || exit 1\n' + shlex.join(command)
                            + ' </dev/null >stdout.log 2>stderr.log\nrc=$?\n'
-                           + 'mkdir -m 700 -- .finished && printf "%d" "$rc"', args.timeout + 60)
-        if not re.fullmatch(rb'[0-9]{1,3}', raw_status) or int(raw_status) > 255:
-            raise RuntimeError('Invalid native test exit status')
-        status = int(raw_status)
-        (output / 'exit-code.txt').write_text(str(status) + '\n', encoding='ascii')
-        missing = []
-        for name in ['stdout.log', 'stderr.log', *args.report]:
-            target = root + '/' + name
-            checksum = shell(f'if test -f {target} && ! test -L {target}; then sha256sum -- {target}; fi')
-            if not checksum:
-                missing.append(name)
-                continue
-            transport.run([*transport.scp(), transport.target + ':' + target, str(output / name)],
-                          operation='report download')
-            if digest(output / name) != checksum.split()[0].decode():
-                raise RuntimeError('Native report checksum mismatch')
+                           + 'printf "%d" "$rc" >exit-code.txt && mkdir -m 700 -- .finished && printf "%d" "$rc"',
+                           args.timeout + 60)
+        delivered = collect(output, plan, raw_status, transport, shell, verify)
         reports_pending = False
-        if missing:
-            print('Missing native reports: ' + ', '.join(missing), file=sys.stderr)
-        return status or int(bool(missing))
+        return delivered['status']
 
 
 def main(argv=None):

@@ -1,6 +1,7 @@
 """Exercise actual process death and races, without touching any registered VM."""
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import shlex
 import signal
 import socket
 import stat
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +22,7 @@ sys.path.insert(0, str(SCRIPTS))
 import guest_lease as lease
 from guest_packages import ensure_packages
 import guest_recovery
+import guest_reconcile
 import guest_registry
 import guest_reuse
 import guest_session
@@ -134,7 +137,7 @@ with lease.guard(session):
             with self.subTest(probe=probe):
                 if probe:
                     self.abandoned(f"owner.bind_guest('{self.ready['token']}', 'tester')\n"
-                                   "    owner.mark_work('native')")
+                                   "    owner.mark_work('native-staging')")
                 # Replace only the network child. Its handle refers to this live
                 # test process so the abandoned SSH identity remains verifiable.
                 self.crash(f"""
@@ -143,7 +146,7 @@ from test_cli_lifecycle import CliSignalScope
 from unittest.mock import Mock
 guest = dict(state_dir=str(home), os='ubuntu', ssh_user='tester', access_key='fixture',
              ssh_port=2222, appium={{}})
-guest_reuse.ready_record = lambda config: dict(token='b' * 32, phase='ready')
+guest_reuse.ready_record = lambda config, **kwargs: dict(token='b' * 32, phase='ready')
 test_environment.guest_config = lambda profile: guest
 os.environ.pop('TEST_ENV_LINUX_RUNTIME', None)
 (home / 'known_hosts').touch()
@@ -160,7 +163,7 @@ with CliSignalScope() as cli:
 """)
                 previous = lease.read(self.test)
                 self.assertEqual(previous['work']['child']['pid'], os.getpid())
-                self.assertEqual(previous['work']['kind'], 'native' if probe else 'idle')
+                self.assertEqual(previous['work']['kind'], 'native-staging' if probe else 'idle')
                 with patch.object(guest_reuse, 'ready_record', return_value=self.ready), \
                         patch.object(guest_recovery, '_probe', return_value=b'done') as remote, \
                         self.assertRaises(FileExistsError), TestEnvironmentOwner() as owner:
@@ -177,7 +180,7 @@ with CliSignalScope() as cli:
 
     def check_cancelled_probe(self, complete):
         previous = self.abandoned(f"owner.bind_guest('{self.ready['token']}', 'tester')\n"
-                                  "    owner.mark_work('native')")
+                                  "    owner.mark_work('native-staging')")
         (self.home / 'known_hosts').touch()
         config = {**self.config, 'access_key': 'fixture'}
         with CliSignalScope() as cli, patch.object(guest_reuse, 'ready_record', return_value=self.ready), \
@@ -518,7 +521,7 @@ vm.main(['stop', 'fixture'])
         token = 'd' * 32
 
         def check(kind, query='true'):
-            script = guest_recovery._native_check(token, kind).replace('/tmp/qemu-test.' + token, './private')
+            script = guest_recovery.native_check(token, kind).replace('/tmp/qemu-test.' + token, './private')
             command = 'systemctl() { ' + query + '; }\n' + script
             result = subprocess.run(['/bin/sh', '-c', command], cwd=self.home, capture_output=True, timeout=5)
             return result.returncode == 0 and result.stdout == b'done'
@@ -573,9 +576,211 @@ vm.main(['stop', 'fixture'])
             self.assertNotIn('apt-get', command)
         self.assertFalse(self.test.exists())
 
-    def test_native_needs_positive_completion_and_same_session_without_deleting_reports(self):
+    def test_explicit_review_requires_the_original_scope_token_and_a_dead_owner(self):
+        with TestEnvironmentOwner(self.home) as owner:
+            with self.assertRaises(FileExistsError):
+                guest_reconcile.recover(self.config, owner.token, confirmed=True)
+        previous = self.abandoned("owner.retain()")
+        token = previous['token']
+        self.assertEqual(guest_reconcile.inspect(self.config)['lease'], token)
+        with self.assertRaises(FileExistsError):
+            guest_reconcile.recover(self.config, '1' * 32, confirmed=True)
+        with self.assertRaises(RuntimeError):
+            guest_reconcile.recover(self.config, token)
+        write_record(self.home / 'dedicated.json', {'scope': 'review'})
+        with self.assertRaises(lease.ScopeUnavailable):
+            guest_reconcile.recover(self.config, token, confirmed=True)
+        self.assertEqual(lease.read(self.test), previous)
+        with patch.dict(os.environ, QEMU_GUEST_SCOPE='review'):
+            guest_reconcile.recover(self.config, token, confirmed=True)
+        self.assertFalse(self.test.exists())
+
+    def test_native_exit_during_download_blocks_stop_until_verified_report_recovery(self):
+        self.crash("""
+import runpy, tempfile
+tempfile.tempdir = str(home)
+module = runpy.run_path(str(Path.cwd().parent / 'tests/test-native-test.py'))
+native = module['native']
+case = module['NativeTests']()
+case.setUp()
+case.home, case.lock = home, test
+case.output = home / 'reports'
+case.options[2] = str(case.output)
+case.status = 17
+case.ready.return_value = {'token': 'b' * 32, 'phase': 'ready'}
+native.load.return_value.update(state_dir=str(home), ssh_user='tester')
+def interrupt(command, **kwargs):
+    if command[0] == 'scp' and command[-2].endswith('/junit.xml'):
+        Path(command[-1]).write_bytes(b'<part')
+        os._exit(42)
+    return case.respond(command, **kwargs)
+case.transport.run.side_effect = interrupt
+native.main(case.options)
+""")
+        output = self.home / 'reports'
+        self.assertTrue((output / 'stdout.log').is_file())
+        self.assertFalse((output / 'junit.xml').exists())
+        previous = lease.read(self.test)
+        token = previous['token']
+        self.assertEqual(previous['work']['reports'], ['junit.xml'])
+        with patch.object(vm, 'state', return_value=('ready', self.ready)), \
+                patch.object(vm, 'stop_legacy') as stop, self.assertRaises(FileExistsError):
+            vm.stop(self.config, self.home, False)
+        stop.assert_not_called()
+        with self.assertRaises(ValueError):
+            guest_reconcile.recover(self.config, token, confirmed=True)
+        with self.assertRaises(ValueError):
+            guest_reconcile.recover(self.config, token, self.home)
+        files = {'stdout.log': b'out', 'stderr.log': b'err', 'junit.xml': b'<testsuite/>'}
+        commands = []
+        done = False
+        corrupt = True
+        lose_log = False
+
+        def reply(command, **kwargs):
+            commands.append(command[-1])
+            if command[0] == 'scp':
+                self.assertTrue(command[-2].endswith('/junit.xml'))
+                if lose_log:
+                    (output / 'stdout.log').unlink()
+                Path(command[-1]).write_bytes(b'bad' if corrupt else files['junit.xml'])
+                return b''
+            line = command[-1]
+            if line.startswith('if test -f '):
+                return hashlib.sha256(files[line.split()[3].split('/')[-1]]).hexdigest().encode()
+            if 'exit-code.txt' in line:
+                return b'17'
+            return b'done' if done else b''
+
+        transport = Mock(target='guest')
+        transport.ssh.return_value = ['ssh']
+        transport.scp.return_value = ['scp']
+        transport.run.side_effect = reply
+        with patch.object(guest_reconcile, 'ready_record', return_value=self.ready), \
+                patch.object(guest_reconcile, 'GuestTransport', return_value=transport):
+            with self.assertRaisesRegex(RuntimeError, 'completion'):
+                guest_reconcile.recover(self.config, token, output)
+            done = True
+            with self.assertRaisesRegex(RuntimeError, 'checksum'):
+                guest_reconcile.recover(self.config, token, output)
+            self.assertEqual(lease.read(self.test), previous)
+            self.assertFalse((output / 'junit.xml').exists())
+            self.assertFalse(any('rm -rf' in line for line in commands))
+            corrupt = False
+            lose_log = True
+            with self.assertRaisesRegex(RuntimeError, 'results changed'):
+                guest_reconcile.recover(self.config, token, output)
+            self.assertFalse(any('rm -rf' in line for line in commands))
+            self.assertEqual(lease.read(self.test), previous)
+            (output / 'stdout.log').write_bytes(files['stdout.log'])
+            result = guest_reconcile.recover(self.config, token, output)
+        self.assertEqual(result['recovered_test_status'], 17)
+        self.assertEqual((output / 'junit.xml').read_bytes(), files['junit.xml'])
+        self.assertEqual(list(output.rglob('junit.xml')), [output / 'junit.xml'])
+        self.assertFalse(list(output.glob('*.part')))
+        self.assertFalse((output / 'recovery.json').exists())
+        self.assertFalse(self.test.exists())
+        self.assertEqual(sum('rm -rf' in line for line in commands), 1)
+
+    def test_resume_cleanup_after_lost_request_or_reply_preserves_nonzero_test_result(self):
+        for presence in (b'present', b'absent'):
+            with self.subTest(presence=presence):
+                record = self.abandoned("owner.bind_guest('b' * 32, 'tester')\n"
+                                        "    owner.mark_work('native', reports=[], destination=lease.location(home/'out'))")
+                output = self.home / 'out'
+                token = record['token']
+                transport = Mock(target='guest')
+                transport.ssh.return_value = ['ssh']
+                transport.scp.return_value = ['scp']
+                removals = []
+                code = b'17'
+                log = b'log'
+
+                def reply(command, **kwargs):
+                    if command[0] == 'scp':
+                        Path(command[-1]).write_bytes(b'log')
+                        return b''
+                    line = command[-1]
+                    if line.startswith('if test -f '):
+                        return hashlib.sha256(log).hexdigest().encode() if log else b''
+                    if 'exit-code.txt' in line:
+                        return code
+                    if line.startswith('if test -e '):
+                        return presence
+                    if line.startswith('rm -rf'):
+                        removals.append(line)
+                        if len(removals) == 1:
+                            raise RuntimeError('interrupted cleanup')
+                    return b'done'
+
+                transport.run.side_effect = reply
+                with patch.object(guest_reconcile, 'ready_record', return_value=self.ready), \
+                        patch.object(guest_reconcile, 'GuestTransport', return_value=transport):
+                    with self.assertRaisesRegex(RuntimeError, 'interrupted cleanup'):
+                        guest_reconcile.recover(self.config, token, output)
+                    self.assertEqual(lease.read(self.test)['work']['kind'], 'native-cleanup')
+                    self.assertTrue((output / 'recovery.json').is_file())
+                    with self.assertRaises(ValueError):
+                        guest_reconcile.recover(self.config, token, confirmed=True)
+                    (output / 'stdout.log').write_bytes(b'changed')
+                    with self.assertRaisesRegex(RuntimeError, 'results changed'):
+                        guest_reconcile.recover(self.config, token, output)
+                    if presence == b'present':
+                        shutil.rmtree(output)
+                        code = b'0'
+                        with self.assertRaisesRegex(RuntimeError, 'results changed'):
+                            guest_reconcile.recover(self.config, token, output)
+                        self.assertFalse((output / 'exit-code.txt').exists())
+                        code = b'17'
+                        for log in (b'', b'different'):
+                            with self.assertRaisesRegex(RuntimeError, 'results changed'):
+                                guest_reconcile.recover(self.config, token, output)
+                            self.assertFalse((output / 'stdout.log').exists())
+                            self.assertFalse((output / 'missing-reports.json').exists())
+                        log = b'log'
+                    else:
+                        (output / 'stdout.log').write_bytes(b'log')
+                    result = guest_reconcile.recover(self.config, token, output)
+                    self.assertEqual((output / 'stdout.log').read_bytes(), b'log')
+                    self.assertEqual((output / 'exit-code.txt').read_bytes(), b'17\n')
+                self.assertEqual(result['recovered_test_status'], 17)
+                self.assertEqual(len(removals), 2 if presence == b'present' else 1)
+                self.assertFalse((output / 'recovery.json').exists())
+                self.assertFalse(self.test.exists())
+
+    def test_confirmed_loss_requires_operator_decision_and_no_remaining_guest_files_or_unit(self):
+        record = self.abandoned("owner.bind_guest('b' * 32, 'tester')\n"
+                                "    owner.mark_work('native', reports=[], destination=lease.location(home/'lost'))")
+        token = record['token']
+        with patch.object(guest_reconcile, 'ready_record', return_value=self.ready), \
+                patch.object(guest_reconcile, '_probe', return_value=b'') as check:
+            with self.assertRaises(ValueError):
+                guest_reconcile.recover(self.config, token, disposition='lost')
+            with self.assertRaises(RuntimeError):
+                guest_reconcile.recover(self.config, token, confirmed=True, disposition='lost')
+            self.assertEqual(lease.read(self.test), record)
+            check.return_value = b'done'
+            result = guest_reconcile.recover(self.config, token, confirmed=True, disposition='lost')
+        self.assertIsNone(result['recovered_test_status'])
+        self.assertEqual(result['report_disposition'], 'lost')
+        self.assertTrue((self.home / ('report-disposition-' + token + '.json')).is_file())
+        self.assertFalse(self.test.exists())
+
+    def test_recovery_diagnostics_do_not_replace_first_failure(self):
+        from test_guest_transport import GuestTransport
+        transport = GuestTransport(dict(self.config, access_key='fixture'), self.home / 'transport')
+        for failure in (b'original', b'retry'):
+            reply = subprocess.CompletedProcess(['ssh'], 1, b'', failure)
+            with patch('subprocess.run', return_value=reply), self.assertRaises(RuntimeError) as raised:
+                transport.run(['ssh'])
+            path = self.home / str(raised.exception).split()[-1]
+            self.assertEqual(path.read_bytes(), failure)
+        self.assertEqual((self.home / 'transport-error.log').read_bytes(), b'original')
+        self.assertEqual([p.read_bytes() for p in self.home.glob('.transport-error-*.log')], [b'retry'])
+
+    def test_staging_needs_positive_completion_and_same_session_without_deleting_reports(self):
         previous = self.abandoned(f"owner.bind_guest('{self.ready['token']}', 'tester')\n"
-                                  "    owner.mark_work('native')")
+                                  "    owner.mark_work('native-staging')")
         other = {**self.ready, 'token': 'c' * 32}
         with patch.object(guest_reuse, 'ready_record') as ready, patch.object(guest_recovery, '_probe') as probe:
             ready.return_value = other
@@ -596,7 +801,7 @@ vm.main(['stop', 'fixture'])
                 guest_reuse.reserve_guest(owner, self.config)
             command = probe.call_args.args[-1]
             self.assertIn('qemu-test-' + previous['token'] + '.service', command)
-            self.assertIn('.finished', command)
+            self.assertIn('stat -c', command)
             self.assertNotIn('rm ', command)
             self.assertNotIn('stop ', command)
 

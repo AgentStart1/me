@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import time
 import threading
+import uuid
 import zipfile
 from resource_ownership import Cancelled, defer_cancellation
 from guest_lease import watch_command
@@ -58,8 +59,15 @@ class GuestTransport:
                           subprocess.run(command, input=stdin_data, capture_output=True, timeout=timeout))
             if result.returncode:
                 # Commands and output can contain credentials; do not echo them.
-                (self.temporary.parent / 'transport-error.log').write_bytes(result.stdout + result.stderr)
-                raise RuntimeError(f'Guest {operation} failed (exit {result.returncode}); inspect private transport-error.log')
+                diagnostic = self.temporary.parent / 'transport-error.log'
+                try:
+                    with diagnostic.open('xb') as output:
+                        output.write(result.stdout + result.stderr)
+                except FileExistsError:
+                    diagnostic = self.temporary.parent / ('.transport-error-' + uuid.uuid4().hex + '.log')
+                    with diagnostic.open('xb') as output:
+                        output.write(result.stdout + result.stderr)
+                raise RuntimeError(f'Guest {operation} failed (exit {result.returncode}); inspect private {diagnostic.name}')
             return result.stdout
 
     def _run_cancellable(self, command, timeout, stdin_data, started=None):

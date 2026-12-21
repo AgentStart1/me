@@ -142,7 +142,7 @@ def _contents(path, allow_draining=False):
     return files
 
 
-def _checked_owner(path):
+def checked_owner(path):
     if (path.is_symlink() or getattr(path.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
             or (path / 'owner.json').is_symlink()):
         raise ValueError('Invalid guest lease path')
@@ -165,7 +165,7 @@ def owner_status(path):
     if not path.exists():
         return 'absent'
     try:
-        record = _checked_owner(path)
+        record = checked_owner(path)
         if record['phase'] == 'cleanup-uncertain':
             return 'cleanup-uncertain'
         if retired_process(record):
@@ -184,7 +184,7 @@ def session_owner(path, running):
         if isinstance(owner, dict) and set(owner) == {'pid', 'identity', 'token'}:
             return owner
         raise ValueError('Missing guest launch identity')
-    owner = _checked_owner(path)
+    owner = checked_owner(path)
     launch = running['launch']
     if (not isinstance(launch, str) or not re.fullmatch('[0-9a-f]{32}', launch)
             or owner['phase'] != 'active' or owner['work'] != {'kind': 'qemu', 'launch': launch}):
@@ -192,11 +192,13 @@ def session_owner(path, running):
     return owner
 
 
-def abandoned(path):
+def abandoned(path, *, expected=None):
     """Only the holder of guard(path) may inspect and retire an abandoned lease."""
     try:
-        record = _checked_owner(path)
-        if record['phase'] == 'cleanup-uncertain' or not retired_process(record):
+        record = checked_owner(path)
+        if ((expected is not None and expected != record['token'])
+                or (record['phase'] == 'cleanup-uncertain' and expected is None)
+                or not retired_process(record)):
             raise ValueError
         return record
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
@@ -223,7 +225,7 @@ def retire(path, record):
             pass
 
 
-def _work_after_child(record):
+def work_after_child(record):
     work = dict(record['work'])
     if 'child' in work:
         child = work.pop('child')
@@ -242,11 +244,11 @@ def watch_command(path, token):
     original = read(path)
     if original['token'] != token:
         raise RuntimeError('Guest lease changed before transport launch')
-    if (original['phase'] != 'active'
+    if (original['phase'] not in ('active', 'cleanup-uncertain')
             or original['work']['kind'] not in ('idle', 'apt', 'native-staging', 'native', 'native-cleanup')):
         yield None  # These operations already require manual reconciliation.
         return
-    work = _work_after_child(original)
+    work = work_after_child(original)
     current = original
     child = None
 
@@ -276,7 +278,7 @@ def recover_test(path, verify=None):
     if not path.exists():
         return False
     record = abandoned(path)
-    work = _work_after_child(record)
+    work = work_after_child(record)
     if work != {'kind': 'idle'}:
         if not (verify and verify({**record, 'work': work})):
             raise FileExistsError('Guest test lease has unresolved work; inspect owner.json before recovery')

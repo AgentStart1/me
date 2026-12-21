@@ -51,8 +51,9 @@ class NativeTests(unittest.TestCase):
         self.assertTrue(self.lock.is_dir(), 'SSH operation outside lease')
         if command[0] == 'scp':
             path = Path(command[-1])
-            self.commands.append('download ' + path.name)
-            path.write_bytes(self.files[path.name])
+            name = command[-2].rsplit('/', 1)[-1]
+            self.commands.append('download ' + name)
+            path.write_bytes(self.files[name])
             return b''
         line = command[-1]
         self.commands.append(line)
@@ -154,7 +155,7 @@ class NativeTests(unittest.TestCase):
 
     def test_interrupted_report_collection_preserves_guest_evidence(self):
         def interrupted(command, **kwargs):
-            if command[0] == 'scp' and Path(command[-1]).name == 'junit.xml':
+            if command[0] == 'scp' and command[-2].endswith('/junit.xml'):
                 raise RuntimeError('interrupted')
             return self.respond(command, **kwargs)
         self.transport.run.side_effect = interrupted
@@ -163,6 +164,36 @@ class NativeTests(unittest.TestCase):
         self.assertIn('lease retained', errors.getvalue())
         self.assertEqual(json.loads((self.output / 'recovery.json').read_text())['directory'], self.root)
         self.assertTrue((self.output / 'stderr.log').exists())
+        self.assertFalse(any('rm -rf' in cmd for cmd in self.commands))
+
+    def test_collection_never_redefines_a_missing_or_changed_verified_file_as_delivered(self):
+        self.files['first.xml'] = b'first'
+        self.options[3:3] = ['--report', 'first.xml']
+
+        def moved(command, **kwargs):
+            if command[0] == 'scp' and command[-2].endswith('/junit.xml'):
+                (self.output / 'first.xml').unlink()
+            return self.respond(command, **kwargs)
+
+        self.transport.run.side_effect = moved
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(native.main(self.options), 1)
+        self.assertEqual(json.loads((self.lock / 'owner.json').read_text())['work']['kind'], 'native')
+        self.assertFalse(any('rm -rf' in cmd for cmd in self.commands))
+
+    def test_exit_code_must_still_match_before_cleanup(self):
+        self.status = 17
+
+        def changed(command, **kwargs):
+            if command[-1].startswith('systemctl --user list-units'):
+                (self.output / 'exit-code.txt').write_bytes(b'0\n')
+            return self.respond(command, **kwargs)
+
+        self.transport.run.side_effect = changed
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertNotEqual(native.main(self.options), 0)
+        self.assertIn('lease retained', errors.getvalue())
+        self.assertTrue(self.lock.exists())
         self.assertFalse(any('rm -rf' in cmd for cmd in self.commands))
 
     def test_reserved_duplicate_or_nonlocal_names_are_refused(self):

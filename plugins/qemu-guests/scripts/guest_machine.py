@@ -4,6 +4,7 @@ import re
 
 import guest_lease as lease
 from guest_qmp import control
+from guest_hardware import check_config, options
 from process_identity import identity, write_record
 
 
@@ -17,10 +18,58 @@ def read(home):
         return None
 
 
-def launched(config, home, token, launch, pid, native):
+def runtime(config, *, installing=False, require_files=False):
+    """Record the single accelerator QEMU can start with. Never infer one from the host."""
+    accelerators = []
+    groups = ['qemu_args', 'hardware_args']
+    if installing:
+        groups.append('install_args')
+    for group in groups:
+        for option, value in options(config.get(group, ())):
+            if option == 'readconfig':
+                check_config(value.replace('{state}', str(config.get('state_dir', ''))), required=require_files)
+            elif option == 'accel':
+                accelerators.append(value.split(',')[0].removeprefix('accel='))
+            elif option in ('machine', 'M'):
+                accelerators.extend(part[6:] for part in value.split(',') if part.startswith('accel='))
+            elif option == 'enable-kvm':
+                accelerators.append('kvm')
+            elif option in ('m', 'smp'):
+                raise ValueError('Use profile memory, cpus and explicit arguments for verifiable hardware')
+    if len(accelerators) > 1 or any(not re.fullmatch('[a-z][a-z0-9_-]*', a) for a in accelerators):
+        raise ValueError('Choose a single explicit QEMU accelerator without fallback')
+    return {'accelerator': accelerators[0] if accelerators else None,
+            'qemu_runtime': config.get('qemu_runtime', 'system'),
+            'cpus': config.get('cpus', 4), 'memory': config.get('memory', 4096)}
+
+
+def _valid_runtime(value):
+    return (isinstance(value, dict) and set(value) == {'accelerator', 'qemu_runtime', 'cpus', 'memory'}
+            and isinstance(value['qemu_runtime'], str)
+            and (value['accelerator'] is None or isinstance(value['accelerator'], str)
+                 and re.fullmatch('[a-z][a-z0-9_-]*', value['accelerator']))
+            and all(type(value[k]) is int and value[k] > 0 for k in ('cpus', 'memory')))
+
+
+def require_runtime(config, record, item):
+    required = runtime(config)
+    # An earlier launcher cannot attest to an explicit accelerator requirement.
+    actual = record.get('runtime') or {'cpus': item.get('cpus', 0), 'memory': item.get('memory', 0),
+                                       'accelerator': None, 'qemu_runtime': None}
+    if not record.get('runtime') and 'qemu_runtime' not in config:
+        required['qemu_runtime'] = None
+    missing = [key for key in ('accelerator', 'qemu_runtime')
+               if required[key] is not None and actual[key] != required[key]]
+    missing += [key for key in ('cpus', 'memory') if key in config and actual[key] < required[key]]
+    if missing:
+        raise RuntimeError('Running guest does not satisfy or cannot verify: ' + ', '.join(missing))
+
+
+def launched(config, home, token, launch, pid, native, *, capabilities=None):
     # Deliberately omit the old supervisor token field. Old clients must not
     # publish unconsumed stop orders during the short launch reservation.
-    return {'version': 2, 'location': lease.location(home), 'session': token, 'launch': launch,
+    return {'version': 3, 'location': lease.location(home), 'session': token, 'launch': launch,
+            'runtime': capabilities or runtime(config),
             'pid': pid, 'identity': native, 'phase': 'booting', 'ssh_port': config['ssh_port'],
             'qmp_port': config.get('qmp_port') if config['graphical'] or config['os'] == 'macos' else None}
 
@@ -30,10 +79,11 @@ def session_id(record):
 
 
 def validate(home, record):
+    fields = {'version', 'location', 'session', 'launch', 'pid', 'identity', 'phase', 'ssh_port', 'qmp_port'}
     if (not isinstance(record, dict)
-            or set(record) != {'version', 'location', 'session', 'launch', 'pid', 'identity',
-                               'phase', 'ssh_port', 'qmp_port'}
-            or type(record['version']) is not int or record['version'] != 2
+            or type(record.get('version')) is not int or record['version'] not in (2, 3)
+            or set(record) != (fields if record['version'] == 2 else fields | {'runtime'})
+            or record['version'] == 3 and not _valid_runtime(record['runtime'])
             or record['location'] != lease.location(home)
             or not all(isinstance(record[k], str) and re.fullmatch('[0-9a-f]{32}', record[k])
                        for k in ('launch', 'session'))

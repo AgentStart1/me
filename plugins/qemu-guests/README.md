@@ -55,6 +55,36 @@ python scripts/whpx_runtime.py
 
 每台工作虚拟机有独立 `state_dir`、qcow2 磁盘、独立控制通道和宿主 SSH 端口，可同时运行多台。分配不同宿主 SSH 端口，并与 Alpine 宿主转发不重叠。工作客户机不要求 Alpine，也不接收 Docker 代理、后端凭据或容器端口隧道。
 
+### 磁盘分层与克隆
+
+先借用符合条件的空闲实例。并行测试需要另一台工作机时，优先使用已审核的兼容模板。没有模板再安装。单机使用持久可写的 `disk.qcow2`，只依赖一份不可变、版本独立的 QCOW2 底盘。增量盘与原机各写各的。关闭虚拟机后仍保留运行依赖。分层仅涉及工作机系统盘，Alpine 后端、安装介质和每台机器自己的固件变量另行管理。
+
+**保留现有系统**
+
+新安装先在独立磁盘完成安装和验收。停机后的首次 `run` 在启动前固定初始底盘。旧版单盘可以继续原样使用，或正常停机后显式转换。确认实例、端口与租约均空闲，在支持硬链接的同一文件系统选择私有版本目录。省略 `--base-dir` 时使用本机状态目录中的 `bases`。
+
+```bash
+python scripts/guest-vm.py layer /private/guest.json --base-dir /private/bases
+python scripts/guest-vm.py status /private/guest.json
+```
+
+`layer` 保留原磁盘文件的数据，校验空白增量盘与原盘内容后原子替换工作盘入口。重复执行只复核已有布局。中断会留下 `disk-layer.pending.json`，用相同参数接续。冷启动核对文件身份、容量、最后写入时间、只读属性及父子链。常规启动不重复读取整块底盘，恢复备份或怀疑底盘变化时先在停机状态重跑 `layer`，核实完整 SHA-256。切勿直接删除记录、移动底盘、向底盘提交变更或把增量盘继续作为底盘使用。备份和恢复时保留完整依赖关系。内置快照、外置数据文件或其他工具的差分链需要先核对格式和可迁移性，工具拒绝无法确认的布局。
+
+**从已安装系统创建独立实例**
+
+私有底盘含原机身份及历史内容，不能直接作为共享模板。以下示例用于可信、全新、从未存放项目数据或个人凭据的 Ubuntu 标准安装。先确认允许制作模板，源工作机已正常关机，宿主具备 [virt-sysprep](https://libguestfs.org/virt-sysprep.1.html)，客户机支持 [cloud-init clean](https://docs.cloud-init.io/en/latest/reference/cli.html) 相应选项。准备脚本只操作单独导出的副本。它清理 SSH 身份、机器标识、历史记录与初始化状态，无法识别任意应用保存的敏感数据。用过的系统须按其实际内容另行审查并提供清理程序。
+
+```bash
+python scripts/guest-vm.py template /private/source.json --base-dir /private/bases \
+  --prepare scripts/prepare-ubuntu-template.py
+python scripts/guest-vm.py clone /private/new.json --template /private/bases/<version>
+python scripts/guest-vm.py run /private/new.json
+```
+
+用第一步返回的 `base` 所在版本目录替换示例中的 `<version>`。旧版回执无法证实原始测试账户或运行时摘要时可继续复用原机和私有分层，暂不支持发布。发布时从系统盘当前完整视图生成单层副本，成功后生成 `template.json`。不要覆盖旧版本。目标配置保留相同 OS、介质、测试账户、磁盘容量、桌面与图形运行时，另给新名称、全新状态目录、独立端口和受管 SSH 访问密钥。启动前检查模板来源、摘要和硬件配置。克隆会生成自己的工作盘、初始化记录和注册信息，不复制源机验收回执、租约或 SSH 主机密钥记录。Ubuntu 在首次验收使用独立 NoCloud seed，核对介质摘要和客户机实例标识，不能用自定义验收替代。新装、续装和分层启动都检查独立、可写且持久的系统盘。`if=none` 须用 `-device` 绑定系统盘，禁止使用 `-set` 事后覆盖。其他介质使用只读模式，保留示例中 OpenCore 的临时写层。附加固件可写变量使用 `{state}/vars.fd`，`-readconfig` 仅用于不覆盖运行资源和磁盘的硬件配置。克隆中断时检查目标目录，完整发布但尚未注册的实例可用 `run` 重新检查冲突并完成注册。首次验收前保持创建时的名称和端口。未发布的 `.clone-*` 目录留作私有诊断。原有 Appium 初始化要求仍适用。普通 Ubuntu 可省略 Appium，Windows、macOS、VirGL Ubuntu 和自定义平台安装配置仍需提供。
+
+`--prepare` 和 `--specialize` 仅接受操作者明确选择并审查过的宿主 Python 脚本，不能从项目或镜像自动加载。准备脚本接收 OS 和独立磁盘副本路径，完成平台通用化与数据清理后向标准输出写入 JSON `{"version":1,"os":"ubuntu","generalized":true}`。其他平台将 OS 改为实际值。Windows、macOS 等非 Ubuntu 克隆还必须指定 `--specialize`，为增量盘准备独立身份、访问配置和必要的固件变量，避免共享可写介质。该脚本接收 OS、增量盘和实例 JSON 路径。输入含 `instance-id`、`local-hostname` 和 `user`（`name`、`ssh_authorized_keys`），成功输出 `{"version":1,"os":"windows","instance-id":"<对应标识>"}`。两类脚本均须正常退出，日志写入标准错误。未准备对应平台适配器时使用已有实例或独立安装。返回回执仅用于确认脚本执行，发布者仍须验证模板已清理。
+
 ### Ubuntu 原生测试
 
 优先复用已初始化的兼容客户机。查看 `python scripts/guest-vm.py status <guest.json>`，按[复用规则](skills/qemu-guests/references/work-guests.md#优先复用)核实专用范围、进程、注册信息和租约。空闲时用 `python scripts/guest-vm.py run <guest.json>` 启动。验收通过后命令退出，QEMU 独立运行，原终端可以关闭。已有环境保留原配置。新建普通 Ubuntu 原生测试机可从 `profiles/ubuntu.json` 省略整个 `appium` 对象，VirGL 初始化仍要求已准备的 Appium 桌面。
@@ -73,6 +103,8 @@ python scripts/run-native-test.py /private/guest.json \
 ```
 
 命令在独立用户服务内执行，保留退出码、标准输出和错误输出，并收回指定文件。成功退出但缺少声明的报告也会失败。测试结束后确认清理，正常关闭本轮启动的客户机，保留借用的服务、磁盘和预编译运行依赖。详细参数及失败恢复见[测试执行](skills/qemu-guests/references/test-execution.md)。
+
+中断后先用 `python scripts/guest-vm.py recover <profile>` 查看原操作。尚有未回收报告时用 `recover <profile> --lease <原租约> --output-dir <原输出目录>` 核实并接续下载，不会重新执行测试。服务退出和尚有证据待回收是两个独立状态。其他保留情形及人工确认条件见[指定租约恢复](skills/qemu-guests/references/test-execution.md#指定租约恢复)。
 
 ### 统一测试环境入口
 
@@ -152,7 +184,7 @@ Ubuntu seed 只携带小型 cloud-init 文本，从只读 seed 介质解包离�
 
 SSH 传输即使某个停止失败，也尝试停止每条自有隧道，随后聚合报告并保留租约。清理失败时，取消仍是最终结果：环境管理者清理所有注册资源，重新抛出原取消，并附收集的清理错误。完全确认清理的取消正常释放租约。teardown 期间，将已处理取消信号推迟至全部清理结果和租约决定已提交；重复信号不能打断失败记录或锁保留，确认干净的 teardown 仍先释放租约再传播取消。关闭后的中继在迟到请求启动新工作前拒绝它们。创建请求在途时被中断也适用。
 
-不要自动删除租约后重试：检查该客户机 Appium 会话、进程和私有测试诊断，确认相关应用、会话已停止，再只显式恢复该次运行租约。绝不批量删除无关 Appium 会话。已确认协议拒绝及远程请求前失败可普通清理。默认回归套件不启动 QEMU；原生多虚拟机冒烟要求显式 `QEMU_TEST_ACCEL` 启用，并另行运行。
+不要自动删除租约后重试：检查该客户机 Appium 会话、进程和私有测试诊断，确认相关应用、会话已停止，再按[指定租约恢复](skills/qemu-guests/references/test-execution.md#指定租约恢复)处理该次运行。绝不批量删除无关 Appium 会话。已确认协议拒绝及远程请求前失败可普通清理。默认回归套件不启动 QEMU；原生多虚拟机冒烟要求显式 `QEMU_TEST_ACCEL` 启用，并另行运行。
 
 ### 构建与测试位置
 
@@ -186,6 +218,8 @@ SSH 传输即使某个停止失败，也尝试停止每条自有隧道，随后�
    python scripts/guest-vm.py run /path/to/ubuntu.json
    ```
 
+   `run` 与 `install` 验收成功后最后一行 JSON 返回本次 `launch`。自动清理必须使用 `stop <profile> --if-launch <原标识> --wait`。只有明确停止当前客户机才省略标识。借用时验证当前运行时、显式加速器和最低 CPU、内存配置，不能用仅磁盘相容的实例代替。
+
    `stop` 会禁止新借用并通过私有 QMP 通道发送 ACPI 关机请求。用 `status` 确认是否已停机，或加 `--wait` 在当前命令中等待退出并回收本轮记录。等待上限 60 秒，超时返回失败，保留记录。客户机仍处于 `stopping` 时，核实可强制停机再使用 `stop --force`。两者都要核对专用范围、本轮 QEMU 身份和测试租约。启动阶段出现 `runtime-uncertain` 时会保留虚拟机和测试租约，先按[运行包恢复步骤](skills/qemu-guests/references/test-execution.md#运行包与修复)检查，再显式停机。
 
    `status` 只读查询当前 QEMU 的实际状态。`launcher_owner` 为 `absent` 且 `phase` 为 `ready` 是正常运行状态。`launcher_owner` 或 `test_owner` 为 `owner-exited` 时，下一次已授权操作会核实遗留工作。启动进程意外退出且虚拟机尚未验收时，禁止借用。核实本轮控制通道和原生身份后可显式停机。保留 `session.guard`、`test-environment.guard` 和 `stop.guard`，文件存在本身不代表有人持锁。升级时已运行的旧客户机继续由原会话管理，下一次正常启动自动切换。
@@ -207,7 +241,7 @@ macOS 桌面自动化需要项目要求的 Mac2 驱动和兼容完整 Xcode，�
 
 有意拒绝含 `backend`、`proxy_binary` 的旧工作配置：移除这些键，使用 Appium 时添加 `appium`。已有磁盘绝不替换。Windows 将新渲染载荷复制到 `C:/ProgramData/qemu-guests`，运行 bootstrap 替换插件管理的 Docker 任务、环境和凭据。迁移旧盘时，使用已有账户刷新私有客户机自动登录密码。Ubuntu、macOS 操作者应用新 Appium bootstrap 前，移除旧插件管理的 Docker 隧道或服务、环境条目及后端密钥。创建新私有状态目录是完整无人值守路径。
 
-seed 含生成的客户机账户凭据和 SSH 授权。包括 Windows 在内，状态目录保持私有，位于仓库及共享文件夹外。绝不发布 seed、应答文件或载荷归档。安装拒绝替换已有磁盘和 seed。中断安装用 `run` 继续，介质保留挂载直到验收成功；通过验收的客户机不带安装介质启动。
+seed 含生成的客户机账户凭据和 SSH 授权。包括 Windows 在内，状态目录保持私有，位于仓库及共享文件夹外。绝不发布 seed、应答文件或载荷归档。安装拒绝替换已有磁盘和 seed。初始化回执完整但尚未通过启动验收时可用 `run` 继续，介质保留挂载直到验收成功；通过验收的客户机不带安装介质启动。
 
 ### 图形系统与实时屏幕
 

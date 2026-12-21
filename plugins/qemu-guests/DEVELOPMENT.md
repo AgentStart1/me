@@ -15,8 +15,14 @@ skill 入口负责通用的环境选择、使用项目的独立性、构建位�
 ```bash
 python tests/test-guest-reuse.py
 python tests/test-guest-recovery.py
+python tests/test-guest-machine.py
+python tests/test-guest-layers.py
 python tests/test-native-test.py
 ```
+
+磁盘套件在临时目录运行。安装 `qemu-img` 和 `qemu-io` 可验证真实 QCOW2 迁移、切换前后中断、同底盘并行分支的写入隔离和克隆首次验收边界。测试用适配器只对无系统的合成小盘返回夹具回执，不证明操作系统已完成通用化。Windows 需要允许在同卷创建硬链接。生产模板发布前另行验证平台身份、主机密钥、历史数据清理和应用验收。离线检查不修改已注册工作机。
+
+原生报告回收属于测试租约的一部分。新增远端操作时先记录阶段、原会话和必要的恢复证据。验证宿主子进程在最终下载时意外退出，带原租约和输出目录的恢复能保留首败状态。启动时 APT 成功证据允许回收原租约，不改变未验收机器的准入状态。自动停机路径同时验证原 `launch` 和当前控制端归属。
 
 真实验证单独执行。确认已有受管 Ubuntu 符合[复用规则](skills/qemu-guests/references/work-guests.md#优先复用)，避开专用或占用的客户机。在私有目录准备输出，宿主使用与目标相同小版本的 CPython 和 pytest 7+。Ubuntu 24.04 amd64 使用 Python 3.12。宿主构建仅含字节码的归档，使用新文件名，记录 SHA-256。宿主收集成功不代表界面测试通过。
 
@@ -116,7 +122,7 @@ Windows Docker CLI 代理通过虚拟机 Go 测试与原生构建，并构建 Li
 
 `guest_lease.py` 分开管理互斥与持久恢复证据。Windows 使用 `msvcrt.locking`，Linux 使用 `flock`。需要多个锁时按启动锁、测试锁、停机锁的顺序取得。`guest_session.py` 为每次启动和安装冷启动生成独立标识，将进程创建和记录发布置于信号延迟处理范围。验收成功后，启动端在测试锁内将 `running.json` 原子切换至 `ready`，再释放启动租约。此后取消或输出失败不会回滚客户机。停机操作同样在测试锁内关闭借用，先发布 `stopping` 再发送操作。旧版停止请求只交给原有监督进程处理。
 
-`guest_machine.py` 核实本机、状态目录、原生 PID、可执行路径和启动时间。`guest_qmp.py` 使用每次启动独有的本地 Unix 域套接字，在发送数据前通过 Linux `SO_PEERCRED` 或 Windows `SIO_AF_UNIX_GETPEERPID` 核对已连接的对端。查询实时状态不会改写验收结果。进程确认退出后才可清理本轮套接字。新增测试副作用须先登记工作类型，未提供完成核验的类型默认保留。`guest_recovery.py` 在同一已验收实例上执行只读核验，探针和测试共用传输子进程登记，读操作响应取消。 面板最多并行查询八台工作客户机，一次刷新共用两秒的 QMP 预算，超时实例显示 `unknown`。`stop --wait` 在原宿主命名空间等待退出并回收记录，超时不会升级为强制停机。
+`guest_machine.py` 核实本机、状态目录、原生 PID、可执行路径和启动时间。`guest_qmp.py` 使用每次启动独有的本地 Unix 域套接字，在发送数据前通过 Linux `SO_PEERCRED` 或 Windows `SIO_AF_UNIX_GETPEERPID` 核对已连接的对端。查询实时状态不会改写验收结果。进程确认退出后才可清理本轮套接字。新增测试副作用须先登记工作类型，未提供完成核验的类型默认保留。`guest_recovery.py` 在同一已验收实例上执行只读核验。启动阶段 APT 另允许核实启动者已退出的原实例，需要匹配会话、账户、进程、QMP、SSH 和包管理证据。核验不授予借用权。探针和测试共用传输子进程登记，读操作响应取消。面板最多并行查询八台工作客户机，一次刷新共用两秒的 QMP 预算，超时实例显示 `unknown`。`stop --wait` 在原宿主命名空间等待退出并回收记录，超时不会升级为强制停机。
 
 `tests/test-guest-recovery.py` 通过独立进程直接退出、并发重试和模拟 SSH 验证按需恢复。Linux 还在临时目录运行实际 shell 条件，检查安装命令的成功标记和原生服务的完成证据。确认 32230 和 32231 两个测试端口空闲后，可显式设置 `QEMU_TEST_ACCEL` 运行 `tests/test-work-guests.py -k independent_native`。该夹具创建两台临时空盘虚拟机，验证启动命令退出后仍可独立查询、暂停、恢复和停机，以及异常退出后的按需回收。它使用模拟验收，不验证客户机操作系统。Linux CI 单独指定 TCG，本地 Windows 可指定 WHPX。
 

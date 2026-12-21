@@ -16,9 +16,10 @@ from test_guest_transport import GuestTransport
 # checking audit and inventory. The marker lives in /run, outside user control.
 APT_CHECK = r"""
 import fcntl, os, stat, subprocess, sys
-marker = os.lstat('/run/qemu-guests-apt.' + sys.argv[1])
-if marker.st_uid != 0 or not stat.S_ISDIR(marker.st_mode) or stat.S_IMODE(marker.st_mode) != 0o700:
-    sys.exit(1)
+if len(sys.argv) > 1:
+    marker = os.lstat('/run/qemu-guests-apt.' + sys.argv[1])
+    if marker.st_uid != 0 or not stat.S_ISDIR(marker.st_mode) or stat.S_IMODE(marker.st_mode) != 0o700:
+        sys.exit(1)
 locks = [open('/var/lib/dpkg/' + name, 'rb') for name in ('lock-frontend', 'lock')]
 for lock in locks:
     fcntl.lockf(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -29,11 +30,12 @@ sys.stdout.buffer.write(subprocess.check_output(
 """
 
 
-def _native_check(token, kind):
+def native_check(token, kind):
     unit = f'qemu-test-{token}.service'
     root = f'/tmp/qemu-test.{token}'
     # An empty unit list alone could precede delayed submission over SSH.
-    proof = {'native': f'test -d {root}/.finished && ! test -L {root}/.finished',
+    proof = {'native': (f'test -d {root}/.finished && ! test -L {root}/.finished && '
+                        f'test "$(stat -c %u -- {root})" = "$(id -u)"'),
              'native-staging': f'test -d {root} && test "$(stat -c %u -- {root})" = "$(id -u)"',
              'native-cleanup': f'! test -e {root}'}[kind]
     return (f'! test -L {root} && {proof} && '
@@ -60,7 +62,9 @@ def verified_completion(config, record, ready_record):
     work = record['work']
     kind = work.get('kind')
     keys = {'kind', 'session', 'user'}
-    if (config['os'] != 'ubuntu' or kind not in ('native', 'native-staging', 'native-cleanup', 'apt')
+    # A finished unit can still have undelivered reports, including on older
+    # leases without a manifest. Only explicit recovery can discharge 'native'.
+    if (config['os'] != 'ubuntu' or kind not in ('native-staging', 'native-cleanup', 'apt')
             or set(work) != (keys | {'packages'} if kind == 'apt' else keys)
             or work['user'] != config.get('ssh_user')
             or not isinstance(work['session'], str) or not re.fullmatch('[0-9a-f]{32}', work['session'])):
@@ -70,7 +74,7 @@ def verified_completion(config, record, ready_record):
         if session_id(session) != work['session']:
             return False
         if kind != 'apt':
-            if _probe(config, record['token'], _native_check(record['token'], kind)) != b'done':
+            if _probe(config, record['token'], native_check(record['token'], kind)) != b'done':
                 return False
         else:
             packages = validate({'packages': work['packages']}, 'ubuntu', True)['packages']

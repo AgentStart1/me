@@ -148,6 +148,7 @@ jobs:
       - run: python3 plugins/qemu-guests/tests/test-guest-reuse.py
       - run: python3 plugins/qemu-guests/tests/test-guest-recovery.py
       - run: python3 plugins/qemu-guests/tests/test-guest-machine.py
+      - run: python3 plugins/qemu-guests/tests/test-guest-layers.py
       - run: python3 plugins/qemu-guests/tests/test-native-test.py
       - run: python3 plugins/qemu-guests/tests/test-whpx-runtime.py
       - run: python3 plugins/qemu-guests/tests/test-virgl-runtime.py
@@ -244,6 +245,7 @@ jobs:
       - run: python plugins/qemu-guests/tests/test-guest-reuse.py
       - run: python plugins/qemu-guests/tests/test-guest-recovery.py
       - run: python plugins/qemu-guests/tests/test-guest-machine.py
+      - run: python plugins/qemu-guests/tests/test-guest-layers.py
       - run: python plugins/qemu-guests/tests/test-native-test.py
       - run: python plugins/qemu-guests/tests/test-whpx-runtime.py
       - run: python plugins/qemu-guests/tests/test-virgl-runtime.py

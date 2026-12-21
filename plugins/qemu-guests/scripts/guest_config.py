@@ -38,11 +38,15 @@ def load(path):
         raise ValueError('name must be a simple identifier')
     if data['os'] not in {'ubuntu', 'windows', 'macos', 'custom'}:
         raise ValueError('os must be ubuntu, windows, macos or custom')
-    data['qemu_runtime'] = data.get('qemu_runtime',
+    runtime = data.get('qemu_runtime',
         'whpx-reset' if os.name == 'nt' and data['os'] == 'windows' and not data.get('qemu') else 'system')
-    if data['qemu_runtime'] not in {'system', 'whpx-reset', 'reims-whpx', 'virgl-whpx'}:
+    # Preserve the distinction between an explicit runtime constraint and
+    # an implicit system default when borrowing an older unlabelled VM.
+    if runtime != 'system':
+        data['qemu_runtime'] = runtime
+    if runtime not in {'system', 'whpx-reset', 'reims-whpx', 'virgl-whpx'}:
         raise ValueError('qemu_runtime must be system, whpx-reset, reims-whpx or virgl-whpx')
-    if data['qemu_runtime'] == 'reims-whpx' and data['os'] != 'macos':
+    if runtime == 'reims-whpx' and data['os'] != 'macos':
         raise ValueError('reims-whpx is reserved for Intel macOS guests')
     if 'base_image' in data and 'installer_iso' in data:
         raise ValueError('Choose base_image or installer_iso, not both')
@@ -52,7 +56,7 @@ def load(path):
             data[key] = str((path.parent / value).resolve() if not value.is_absolute() else value.resolve())
     if data.get('arch', 'x86_64') != 'x86_64':
         raise ValueError('Work guests currently support only arch=x86_64')
-    if 'appium' not in data and (data['os'] != 'ubuntu' or data['qemu_runtime'] == 'virgl-whpx'):
+    if 'appium' not in data and (data['os'] != 'ubuntu' or runtime == 'virgl-whpx'):
         raise ValueError('This guest requires an Appium runtime')
     appium_port = None
     if 'appium' in data:
@@ -67,7 +71,7 @@ def load(path):
     data['graphical'] = data.get('graphical', data['os'] in {'windows', 'macos'})
     if type(data['graphical']) is not bool:
         raise ValueError('graphical must be true or false')
-    if data['qemu_runtime'] == 'virgl-whpx' and (data['os'] != 'ubuntu' or not data['graphical']):
+    if runtime == 'virgl-whpx' and (data['os'] != 'ubuntu' or not data['graphical']):
         raise ValueError('virgl-whpx requires a graphical Ubuntu guest')
     if data['graphical'] or data['os'] == 'macos':
         integer(data.get('qmp_port'), 'qmp_port (required for graphical guests)', 1024, 65535)
@@ -87,15 +91,15 @@ def load(path):
     if not re.fullmatch('[a-z][a-z0-9_-]*', data['ssh_user']):
         raise ValueError('ssh_user must be a simple account name')
     for name in ('qemu_args', 'install_args', 'acceptance', 'hardware_args'):
-        default = ['-accel', 'whpx', '-cpu', 'Westmere,-vmx,-svm'] if name == 'qemu_args' and data['qemu_runtime'] in {'whpx-reset', 'virgl-whpx'} else []
-        if name == 'qemu_args' and data['qemu_runtime'] == 'reims-whpx':
+        default = ['-accel', 'whpx', '-cpu', 'Westmere,-vmx,-svm'] if name == 'qemu_args' and runtime in {'whpx-reset', 'virgl-whpx'} else []
+        if name == 'qemu_args' and runtime == 'reims-whpx':
             from reims_runtime import CPU_ARGS
             default = CPU_ARGS
         values = data.get(name, default)
         if not isinstance(values, list) or any(not isinstance(v, str) or '\x00' in v for v in values):
             raise ValueError(f'{name} must be an argument array')
         data[name] = values
-    if data['qemu_runtime'] == 'whpx-reset' and data['install_reboots']:
+    if runtime == 'whpx-reset' and data['install_reboots']:
         raise ValueError('Managed WHPX reset uses warm reboots; set install_reboots to 0')
     if data['os'] == 'ubuntu' and 'base_image' not in data:
         raise ValueError('Ubuntu requires a cloud-init enabled qcow2 base_image')

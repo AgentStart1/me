@@ -14,14 +14,16 @@ import time
 import uuid
 
 from guest_config import check_launch_options, load, verify_inputs
+from guest_hardware import check_drives, check_layout, hardware_arguments
 import guest_lease
+import guest_layers
 import guest_machine as machine
 from guest_machine import read as read_record
 import guest_process
 from guest_qmp import check_directory, endpoint, remove_endpoint
 import guest_session
 from guest_seed import prepare_seed
-from guest_registry import register, state
+from guest_registry import check_available, register, state
 from guest_reuse import (check_endpoints, check_installation, check_registration, check_scope, completion_check,
                          installation_record, required_packages)
 from guest_packages import ensure_packages
@@ -45,14 +47,7 @@ def process_environment(config):
 
 def arguments(config, home, installing, first_boot=True, launch=None):
     check_launch_options(config)
-    disk = str(home / 'disk.qcow2').replace(',', ',,')
-    port = config['ssh_port']
-    hardware = config['hardware_args'] or [
-        '-drive', f'file={disk},format=qcow2,if=ide',
-        '-netdev', f'user,id=worknet,hostfwd=tcp:127.0.0.1:{port}-:22',
-        '-device', 'e1000,netdev=worknet']
-    hardware = [v.replace('{state}', str(home)).replace('{disk}', disk).replace('{ssh_port}', str(port))
-                for v in hardware]
+    hardware = hardware_arguments(config, home)
     channel = endpoint(home, launch or '0' * 32)  # A plan never creates a socket.
     command = [config.get('qemu', 'qemu-system-x86_64'), '-name', config['name'],
                '-m', str(config['memory']), '-smp', str(config['cpus']),
@@ -80,13 +75,24 @@ def arguments(config, home, installing, first_boot=True, launch=None):
         command += ['-drive', f'file={seed},format=raw,media=cdrom,readonly=on,index=3']
         command += [v.replace('{state}', str(home)).replace('{seed}', str(home / 'seed'))
                     for v in config['install_args']]
+    elif (config['os'] == 'ubuntu' and (home / guest_layers.LAYER).is_file()
+          and not (home / 'installed.json').exists()):
+        # An Ubuntu clone only needs its own NoCloud identity, never the installer.
+        seed = str(home / 'seed.iso').replace(',', ',,')
+        command += ['-drive', f'file={seed},format=raw,media=cdrom,readonly=on,index=3']
+    if installing or (home / guest_layers.BOOTSTRAP).exists() or (home / guest_layers.LAYER).exists():
+        check_drives(command[1:], str(home / guest_layers.DISK), str(home / 'vars.fd'),
+                     require_files=launch is not None)
     return command
 
 
 def child_owns_listeners(child, ports):
-    """An exited child is not ready; inspection failures of a live child stay fatal."""
+    """A bounded probe timeout is inconclusive, never evidence of readiness."""
     try:
         return owns_listeners(child.pid, ports)
+    except subprocess.TimeoutExpired:
+        # The startup loop owns the overall deadline. No SSH action has begun.
+        return False
     except OSError:
         # Linux may revoke access to /proc/PID/fd between poll() and the scan
         # during exit. Reap our child to prove exit, never infer it from errno.
@@ -106,6 +112,12 @@ def acceptance(config, home):
                   or config.get('qemu_runtime') == 'virgl-whpx' else
                   'test "$(dpkg --print-architecture)" = amd64 && /usr/bin/python3 -I -B -V')
         if not (home / 'installed.json').exists():
+            layer = home / guest_layers.LAYER
+            if layer.exists():
+                instance = json.loads(layer.read_text(encoding='utf-8')).get('instance', '')
+                if not re.fullmatch('[0-9a-f]{32}', instance):
+                    raise ValueError('Missing Ubuntu clone identity')
+                remote = f'test "$(cloud-init query v1.instance_id)" = {instance} && ' + remote
             remote = ('status=$(sudo cloud-init status --format=json) && printf \'%s\' "$status" | '
                       'python3 -c "import json,sys; sys.exit(json.load(sys.stdin)[\'status\'] != \'done\')" && '
                       + remote)
@@ -153,6 +165,7 @@ def prepare_runtime(config, home, packages, owner, record):
         if not reserve_if_idle(owner, home) or any(home.glob('stop-*.json')):
             return 1
         machine.require_current(home, record)
+        owner.bind_guest(machine.session_id(record), config['ssh_user'])
         transport = GuestTransport(config, home / 'session')
         owner.own_transport(transport)
         ensure_packages(transport, packages, owner)
@@ -184,7 +197,8 @@ def initialize(config, home):
         from windows_image import editions, select
         config = {**config, 'windows_image': select(editions(config['installer_iso']),
                   config.get('windows_image', 'Windows 10 Pro'), config['graphical'])}
-    if any((home / name).exists() for name in ('disk.qcow2', 'seed', 'seed.iso', 'installation.json',
+    if any(os.path.lexists(home / name) for name in (guest_layers.LAYER, guest_layers.PENDING, guest_layers.BOOTSTRAP,
+                                                 'disk.qcow2', 'seed', 'seed.iso', 'installation.json',
                                                  'installed.json', 'runtime-requirements.json')):
         raise ValueError('Installation state already exists; inspect before resuming with run')
     image_tool = config.get('qemu_img', 'qemu-img')
@@ -197,6 +211,7 @@ def initialize(config, home):
     if 'runtime_requirements' in config:
         from initialization_snapshot import record_for
         write_record(home / 'runtime-requirements.json', record_for(config))
+    write_record(home / guest_layers.BOOTSTRAP, {'disk': guest_layers.fingerprint(home / 'disk.qcow2')[:2]})
     write_record(home / 'installation.json', installation_record(config))
 
 
@@ -227,6 +242,12 @@ def private_home(home, *, exclusive=False):
 def launch(config, home, installing, prepare=None):
     """Hold the launch guard only through preparation, acceptance and handoff."""
     check_launch_options(config)
+    installer = installing or not ((home / 'installed.json').exists() or (home / guest_layers.LAYER).exists())
+    if installing:
+        check_available(config, home, clone=False, new=True)
+    if installing or (home / guest_layers.BOOTSTRAP).exists() or (home / guest_layers.LAYER).exists():
+        check_layout(config, installing=installer)
+    machine.runtime(config, installing=installer, require_files=True)
     with defer_cancellation():
         private_home(home)
     with guest_lease.guard(home / guest_lease.SESSION):
@@ -237,6 +258,8 @@ def launch(config, home, installing, prepare=None):
             # Building a runtime can take minutes. Recheck all admission evidence.
             with defer_cancellation():
                 guest_session.recover(config, home)
+        if not installing:
+            guest_layers.finish_install(config, home)
         Startup(config, home).run(installing)
 
 
@@ -266,16 +289,20 @@ class Startup:
             check_registration(self.config, self.home)
             check_endpoints(self.config)
             packages = ()
+            layer = None
             if installing:
                 guest_session.initializing(self.home, self.token)
                 initialize(self.config, self.home)
             else:
                 check_installation(self.config, self.home)
+                layer = guest_layers.check_disk(self.config, self.home)
                 if ((self.home / 'installed.json').exists() and not self.config['acceptance']
                         and not (self.home / 'known_hosts').is_file()):
                     raise ValueError('Missing pinned host key for installed guest. Inspect before reconnecting')
                 packages = runtime_checks(self.config, self.home)
-            self.boot_install = not (self.home / 'installed.json').exists()
+            self.clone = bool(layer and layer['mode'] == 'clone')
+            self.first_acceptance = not (self.home / 'installed.json').exists()
+            self.boot_install = self.first_acceptance and not layer
             self.boot(first_boot=installing)
             self.wait_for_acceptance(packages)
         finally:
@@ -295,8 +322,9 @@ class Startup:
             if os.path.lexists(channel):
                 raise RuntimeError('Unexpected existing QMP socket')
             if self.record is None:
-                register(self.config, self.home)
+                register(self.config, self.home, clone=self.clone)
             command = arguments(self.config, self.home, self.boot_install, first_boot, launch_id)
+            capabilities = machine.runtime(self.config, installing=self.boot_install)
             with open(self.home / 'qemu.log', 'ab') as log:
                 check_scope(self.home)
                 self.child = guest_process.spawn(command, log, process_environment(self.config))
@@ -304,7 +332,8 @@ class Startup:
             native = identity(self.child.pid)
             if native is None:
                 raise RuntimeError('QEMU exited during launch. See qemu.log')
-            record = machine.launched(self.config, self.home, self.token, launch_id, self.child.pid, native)
+            record = machine.launched(self.config, self.home, self.token, launch_id, self.child.pid, native,
+                                      capabilities=capabilities)
             write_record(self.home / 'running.json', record)
             self.record = record
             self.pending_launch = None
@@ -392,12 +421,13 @@ class Startup:
                 return False
             with defer_cancellation():
                 ready = {**self.record, 'phase': 'ready'}
-                if self.boot_install:
+                if self.first_acceptance:
                     write_record(self.home / 'installed.json', {'os': self.config['os']})
                 write_record(self.home / 'running.json', ready)
                 self.cleanup = StartupCleanup.HANDED_OFF
                 guest_session.release_launcher(self.home, ready)
         print('Guest ready. QEMU is running independently.', flush=True)
+        print(json.dumps({'launch': ready['launch']}), flush=True)
         return True
 
     def rollback(self):
@@ -471,11 +501,14 @@ def wait_for_exit(record, seconds):
         time.sleep(.1)
 
 
-def stop(config, home, force, wait=False):
+def stop(config, home, force, wait=False, *, expected_launch=None):
     check_scope(home)
     # Avoid opening a second monitor connection before dispatch. In particular,
     # force only needs the peer identity, even when QMP is unresponsive.
     record = read_record(home)
+    if expected_launch is not None and (not isinstance(record, dict) or 'version' not in record
+                                        or record.get('launch') != expected_launch):
+        raise RuntimeError('Requested launch is no longer current. No stop signal was sent')
     if isinstance(record, dict) and 'version' in record:
         machine.validate(home, record)
         phase = record['phase']
@@ -484,6 +517,8 @@ def stop(config, home, force, wait=False):
     else:
         phase, record = state(config)
     if record is None:
+        if expected_launch is not None:
+            raise RuntimeError('Requested launch has exited. No stop signal was sent')
         if phase in ('recovery-required', 'stopped') and home.is_dir():
             with guest_lease.guard(home / guest_lease.SESSION):
                 if guest_session.recover(config, home):
@@ -496,6 +531,8 @@ def stop(config, home, force, wait=False):
     with TestEnvironmentOwner() as owner:
         owner.acquire_lease(home, completion_check(config))
         with guest_lease.guard(home / guest_lease.STOP):
+            if expected_launch is not None:
+                machine.require_current(home, record)
             if not independent:
                 if wait:
                     raise RuntimeError('Use stop without --wait for a legacy supervisor')
@@ -522,17 +559,64 @@ def stop(config, home, force, wait=False):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['install', 'run', 'stop', 'status', 'plan'])
+    parser.add_argument('action', choices=['install', 'run', 'stop', 'status', 'plan', 'recover',
+                                           'layer', 'template', 'clone'])
     parser.add_argument('profile', type=Path)
     parser.add_argument('--force', action='store_true', help='force stop the owned guest process')
     parser.add_argument('--wait', action='store_true', help='wait up to 60 seconds for guest exit and cleanup')
+    parser.add_argument('--if-launch', help='stop only the launch returned by this run or install')
+    parser.add_argument('--lease', help='recover the exact lease returned by read-only recover')
+    parser.add_argument('--output-dir', type=Path, help='original native test output for report recovery')
+    parser.add_argument('--confirm-clean', action='store_true', help='operator verified remote cleanup out of band')
+    parser.add_argument('--report-disposition', choices=['archived', 'lost'],
+                        help='explicit operator decision after out-of-band recovery or irrecoverable report loss')
+    parser.add_argument('--base-dir', type=Path, help='private version store on the work disk filesystem')
+    parser.add_argument('--template', type=Path, help='published, generalized template directory')
+    parser.add_argument('--prepare', type=Path, help='reviewed offline Python image generalizer')
+    parser.add_argument('--specialize', type=Path, help='reviewed offline Python clone provisioning adapter')
     parser.add_argument('--requirements', type=Path, help='Portable project desktop runtime requirements')
     parser.add_argument('--package', action='append', default=[], help='Ubuntu binary runtime package for run (repeatable)')
     args = parser.parse_args(argv)
+    if args.base_dir and args.action not in ('layer', 'template'):
+        raise ValueError('--base-dir requires layer or template')
+    if args.prepare and args.action != 'template' or (args.specialize or args.template) and args.action != 'clone':
+        raise ValueError('Use --prepare with template and --template / --specialize with clone')
+    if args.force and args.action != 'stop':
+        raise ValueError('--force requires stop')
+    if args.lease is not None and (args.action != 'recover' or not re.fullmatch('[0-9a-f]{32}', args.lease)):
+        raise ValueError('--lease requires recover and the original lease ID')
+    if (args.output_dir or args.confirm_clean) and not args.lease:
+        raise ValueError('Explicit recovery requires --lease')
+    if args.report_disposition and not args.confirm_clean:
+        raise ValueError('Report disposition requires --confirm-clean')
     if args.wait and args.action != 'stop':
         raise ValueError('--wait requires stop')
+    if args.if_launch is not None and (args.action != 'stop' or not re.fullmatch('[0-9a-f]{32}', args.if_launch)):
+        raise ValueError('--if-launch requires stop and the original launch ID')
     config = load(args.profile)
     home = Path(config['state_dir'])
+    if args.action in ('layer', 'template', 'clone'):
+        from guest_templates import clone, publish
+        if args.package or args.requirements:
+            raise ValueError('Offline disk maintenance does not change runtime requirements')
+        check_launch_options(config)
+        if args.action == 'template':
+            record = publish(config, args.base_dir, args.prepare, private_home)
+        elif args.action == 'clone':
+            record = clone(config, args.template, args.specialize, private_home)
+        else:
+            record = guest_layers.layer(config, args.base_dir)
+        print(json.dumps({'mode': record['mode'], 'base': record['base'], 'sha256': record['sha256']}))
+        return
+    if args.action == 'recover':
+        from guest_reconcile import inspect, recover
+        if args.package or args.requirements:
+            raise ValueError('Recovery never installs packages or prepares runtimes')
+        result = (inspect(config) if not args.lease else
+                  recover(config, args.lease, args.output_dir, confirmed=args.confirm_clean,
+                          disposition=args.report_disposition))
+        print(json.dumps(result))
+        return
     if args.package:
         if args.action != 'run' or config['os'] != 'ubuntu':
             raise ValueError('--package requires run and Ubuntu')
@@ -548,11 +632,17 @@ def main(argv=None):
     if args.action == 'plan':
         from whpx_runtime import prepare
         config = prepare(config, build_runtime=False)
-        print(json.dumps(arguments(config, home, True), indent=2))
+        installing = not ((home / 'installed.json').exists() or (home / guest_layers.LAYER).exists())
+        machine.runtime(config, installing=installing)
+        print(json.dumps(arguments(config, home, installing), indent=2))
         return
     if args.action == 'status':
         phase, record = state(config)
         print(json.dumps({'name': config['name'], 'phase': phase,
+                          'launch': record.get('launch') if record and 'version' in record else None,
+                          'runtime': record.get('runtime') if record else None,
+                          'disk_layer': ('pending' if (home / guest_layers.PENDING).exists() else
+                                         'managed' if (home / guest_layers.LAYER).exists() else 'unrecorded'),
                           'pid': record['pid'] if record else None,
                           'dedicated': (home / 'dedicated.json').exists(),
                           'draining': (home / 'session.lock/draining').exists(),
@@ -561,7 +651,7 @@ def main(argv=None):
                           'test_lease': (home / guest_lease.TEST).exists()}))
         return
     if args.action == 'stop':
-        stop(config, home, args.force, args.wait)
+        stop(config, home, args.force, args.wait, expected_launch=args.if_launch)
         return
     if args.action == 'run' and not home.is_dir():
         raise ValueError('No initialized disk; run install first')

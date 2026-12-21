@@ -727,6 +727,86 @@ class ReuseTests(unittest.TestCase):
         vm.stop(config, self.home, True)
         self.force.assert_called_once()
 
+    def test_late_stop_cannot_target_a_replacement_instance(self):
+        config = guest_config.load(self.profile)
+        child = self.launch_child()
+        vm.launch(config, self.home, False)
+        old = vm.read_record(self.home)['launch']
+        child.returncode = 0
+        self.launch_child().pid = 999999998
+        with patch.object(vm.guest_session, 'check_endpoints'):
+            vm.launch(config, self.home, False)
+        current = vm.read_record(self.home)
+        self.assertNotEqual(current['launch'], old)
+        for force in (False, True):
+            with self.assertRaisesRegex(RuntimeError, 'no longer current'):
+                vm.stop(config, self.home, force, expected_launch=old)
+        self.assertNotIn('system_powerdown', self.commands)
+        self.force.assert_not_called()
+        self.assertEqual(vm.read_record(self.home), current)
+        vm.stop(config, self.home, False, expected_launch=current['launch'])
+        self.assertEqual(self.commands.count('system_powerdown'), 1)
+
+    def test_running_resources_are_evaluated_independently_of_disk_compatibility(self):
+        self.launch_child()
+        config = dict(guest_config.load(self.profile), qemu_args=['-accel', 'tcg'])
+        vm.launch(config, self.home, False)
+        with patch.object(reuse, 'owns_listeners', return_value=True):
+            for changes in (dict(qemu_args=['-accel', 'kvm']), dict(qemu_args=['-machine', 'q35,accel=kvm']),
+                            dict(memory=4096), dict(cpus=4), dict(qemu_runtime='whpx-reset')):
+                with self.subTest(changes=changes), self.assertRaisesRegex(RuntimeError, 'Running guest'), \
+                        TestEnvironmentOwner() as owner:
+                    reuse.reserve_guest(owner, dict(config, **changes))
+            with TestEnvironmentOwner() as owner:
+                ready = reuse.reserve_guest(owner, dict(config, cpus=1, memory=1024))
+                self.assertEqual(ready['runtime']['accelerator'], 'tcg')
+            with self.assertRaisesRegex(ValueError, 'without fallback'):
+                vm.machine.runtime(dict(config, qemu_args=['-accel', 'kvm', '-accel', 'tcg']))
+
+    def test_unknown_legacy_runtime_does_not_prove_explicit_system_selection(self):
+        self.running()
+        implicit = guest_config.load(self.profile)
+        explicit = dict(implicit, qemu_runtime='system')
+        with patch.object(reuse, 'owns_listeners', return_value=True):
+            self.assertEqual(reuse.ready_record(implicit)['phase'], 'ready')
+            with self.assertRaisesRegex(RuntimeError, 'qemu_runtime'):
+                reuse.ready_record(explicit)
+            with self.assertRaisesRegex(RuntimeError, 'qemu_runtime'):
+                vm.machine.require_runtime(explicit, {'version': 2}, self.config)
+
+    def test_startup_apt_can_be_proved_after_launcher_death_but_never_adopted(self):
+        import guest_recovery
+        config = dict(guest_config.load(self.profile), packages=['xclip'])
+        self.launch_child()
+        transport = Mock(target='guest')
+        transport.ssh.return_value = ['ssh']
+        inventory = b'xclip\tamd64\tinstall ok installed\n'
+        verified = []
+
+        def answer(*args, **kwargs):
+            if transport.run.call_count == 5:
+                record = vm.read_record(self.home)
+                work = vm.guest_lease.read(self.home / vm.guest_lease.TEST)
+                self.assertEqual(work['work'], dict(kind='apt', packages=['xclip'],
+                                                     user=config['ssh_user'], session=record['session']))
+                with patch.object(reuse, 'owns_listeners', return_value=True), \
+                        patch.object(guest_recovery, '_probe', return_value=inventory) as probe:
+                    self.assertFalse(reuse.completion_check(config)(work))  # launcher still active
+                    probe.assert_not_called()
+                    with patch.object(vm.machine, 'launcher', return_value=None):
+                        with self.assertRaises(RuntimeError):
+                            reuse.ready_record(config)
+                        verified.append(reuse.completion_check(config)(work))
+                        self.assertEqual(vm.read_record(self.home)['phase'], 'booting')
+                        probe.return_value = b''
+                        self.assertFalse(reuse.completion_check(config)(work))
+            return [b'amd64', b'', b'Inst xclip (1)', b'', b'', inventory][transport.run.call_count - 1]
+
+        transport.run.side_effect = answer
+        with patch.object(vm, 'GuestTransport', return_value=transport):
+            vm.launch(config, self.home, False)
+        self.assertEqual(verified, [True])
+
     def test_startup_retains_uncertain_apt_without_retry_or_powerdown(self):
         config = dict(guest_config.load(self.profile), packages=['xclip'], timeout=15)
         self.launch_child()

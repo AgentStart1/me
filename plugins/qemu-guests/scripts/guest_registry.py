@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import guest_machine
-from guest_lease import SESSION, session_owner
+from guest_lease import SESSION, mutex, session_owner
 from process_identity import identity, write_record
 
 
@@ -36,7 +36,38 @@ def registered(home):
     return item
 
 
-def register(config, home):
+def ports(config):
+    return {port for port in (config.get('ssh_port'), config.get('qmp_port'),
+                              config.get('appium_port'), config.get('appium', {}).get('host_port')) if port}
+
+
+def instance_binding(config):
+    return {'name': config['name'], 'ssh_port': config['ssh_port'], 'qmp_port': config.get('qmp_port'),
+            'appium_port': config.get('appium', {}).get('host_port')}
+
+
+def check_available(config, home, *, clone, new):
+    """Protect independent clones without changing how pre-existing shared names are handled."""
+    for path in directory().glob('*.json'):
+        try:
+            item = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(item, dict):
+                raise TypeError('Invalid guest registry entry')
+            if not clone and not item.get('clone'):
+                continue
+            if Path(item['state_dir']).resolve() == home.resolve():
+                if not new:
+                    continue
+                raise ValueError('Clone state directory is already registered')
+            if item['name'] == config['name'] or ports(config).intersection(ports(item)):
+                raise ValueError('Clone conflicts with a registered name or port')
+        except (OSError, KeyError, TypeError, UnicodeError, json.JSONDecodeError) as error:
+            if clone:
+                raise ValueError('Cannot verify the full guest registry') from error
+
+
+def register(config, home, *, clone=False, staged=None):
+    """Commit both clone publication and (re)registration under the same writer lock."""
     root = directory()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     identifier = identifier_for(home)
@@ -45,7 +76,17 @@ def register(config, home):
                     qmp_capture=True)
     if config.get('appium'):
         metadata['appium_port'] = config['appium']['host_port']
-    write_record(root / (identifier + '.json'), metadata)
+    if clone:
+        metadata['clone'] = True
+    with mutex(root / 'registry.lock', wait=True):
+        check_available(config, home, clone=clone, new=staged is not None)
+        if staged is not None:
+            if not clone or os.path.lexists(home):
+                raise FileExistsError('Destination appeared during clone preparation')
+            staged.rename(home)
+            # Only a complete guest can appear at home. If writing its registry
+            # record is interrupted, run rechecks uniqueness under this lock.
+        write_record(root / (identifier + '.json'), metadata)
     return identifier
 
 

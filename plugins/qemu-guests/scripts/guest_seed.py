@@ -156,10 +156,14 @@ def prepare_seed(config, directory):
             if not source.is_file() or source.is_symlink():
                 raise ValueError('Custom seed must contain flat regular files')
             target.write_bytes(source.read_bytes())
+    write_iso(directory, 'cidata' if config['os'] == 'ubuntu' else 'GUESTSEED')
+
+
+def write_iso(directory, label):
     # pycdlib provides cross-platform media creation without mounting or admin access.
     import pycdlib
     iso = pycdlib.PyCdlib()
-    iso.new(interchange_level=3, joliet=3, vol_ident='cidata' if config['os'] == 'ubuntu' else 'GUESTSEED')
+    iso.new(interchange_level=3, joliet=3, vol_ident=label)
     index = 0
     for source in sorted(directory.rglob('*')):
         relative = source.relative_to(directory).as_posix()

@@ -7,6 +7,8 @@ import subprocess
 
 from guest_desktop import validate
 from guest_lease import check_scope
+import guest_lease
+import guest_machine
 from guest_machine import session_id
 from guest_registry import registered, state
 from guest_recovery import verified_completion
@@ -62,6 +64,7 @@ def _normalized_digests(record):
 def installation_record(config):
     record = {'os': config['os'], 'media_sha256': config['media_sha256'],
               'arch': 'x86_64', 'graphical': config.get('graphical', False),
+              'ssh_user': config.get('ssh_user', 'developer'),
               'appium_sha256': config.get('appium', {}).get('sha256')}
     if config.get('qemu_runtime') in {'virgl-whpx', 'reims-whpx'}:
         record['graphics_backend'] = config['qemu_runtime'].removesuffix('-whpx')
@@ -75,6 +78,9 @@ def check_installation(config, home):
     if isinstance(actual, dict):
         actual = _normalized_digests(actual)
     expected = installation_record(config)
+    if isinstance(actual, dict) and 'ssh_user' not in actual:
+        # Legacy state can still run. Publishing a template requires the full receipt.
+        expected.pop('ssh_user')
     # Original installers supported only x86_64 with Appium and recorded
     # virgl explicitly. Do not infer newly added capabilities on old disks.
     if isinstance(actual, dict) and 'arch' not in actual and 'appium' in config:
@@ -142,7 +148,11 @@ def required_packages(home, requested, system):
 
 
 def completion_check(config):
-    return lambda record: verified_completion(config, record, ready_record)
+    def verify(record):
+        def original_session(profile):
+            return ready_record(profile, recovery=True, startup_apt=record['work']['kind'] == 'apt')
+        return verified_completion(config, record, original_session)
+    return verify
 
 
 def reserve_guest(owner, config):
@@ -162,7 +172,7 @@ def reserve_guest(owner, config):
     return record
 
 
-def ready_record(config):
+def ready_record(config, *, recovery=False, startup_apt=False):
     """Recheck the registered guest and its listeners while holding the test lease."""
     home = Path(config['state_dir'])
     check_scope(home)
@@ -172,7 +182,14 @@ def ready_record(config):
     if config['os'] == 'macos':
         # Desktop recovery also sends console input through QMP.
         ports.add(config['qmp_port'])
-    if (phase != 'ready' or item['os'] != config['os'] or item['ssh_port'] != config['ssh_port']
+    startup = False
+    if recovery and startup_apt and record and 'version' in record:
+        if ((phase == 'recovery-required' and record['phase'] == 'booting')
+                or phase == 'runtime-uncertain'):
+            launcher = guest_machine.launcher(home, record)
+            startup = ((launcher is None or guest_lease.retired_process(launcher))
+                       and guest_machine.running(home, record))
+    if ((phase != 'ready' and not startup) or item['os'] != config['os'] or item['ssh_port'] != config['ssh_port']
             or record.get('ssh_port', item['ssh_port']) != item['ssh_port']
             or item['graphical'] != config['graphical']
             or (config['os'] == 'macos' and item.get('qmp_port') != config['qmp_port'])
@@ -181,6 +198,8 @@ def ready_record(config):
             or state(item) != (phase, record)):
         raise RuntimeError('The configured work guest must be ready and own its SSH listener')
     check_installation(config, home)
-    if not (home / 'installed.json').is_file() or not (home / 'known_hosts').is_file():
+    if not recovery:
+        guest_machine.require_runtime(config, record, item)
+    if (not startup and not (home / 'installed.json').is_file()) or not (home / 'known_hosts').is_file():
         raise RuntimeError('Missing installation receipt or pinned SSH host key')
     return record

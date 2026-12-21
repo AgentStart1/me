@@ -64,6 +64,22 @@ class GuestTests(unittest.TestCase):
                 with patch.object(vm, 'owns_listeners', side_effect=PermissionError('exiting process')):
                     self.assertFalse(vm.child_owns_listeners(child, {2230}))
 
+    def test_packaged_macos_device_configs_remain_eligible_without_resource_overrides(self):
+        adapter = self.root / 'hardware.qemu'
+        for profile in ('macos-adapter.json', 'macos-reims-whpx.json'):
+            config = guest_config.load(SCRIPTS.parent / 'profiles' / profile)
+            self.assertEqual(vm.machine.runtime(config)['accelerator'], 'whpx')
+            config['hardware_args'][1] = str(adapter)
+            adapter.write_text('[device]\n  driver = "example"\n')
+            self.assertEqual(vm.machine.runtime(config, require_files=True)['accelerator'], 'whpx')
+            adapter.write_text('[machine]\n  accel = "tcg"\n')
+            with self.assertRaisesRegex(ValueError, 'accelerator'):
+                vm.machine.runtime(config, require_files=True)
+
+    def test_inconclusive_listener_timeout_cannot_authorize_acceptance(self):
+        with patch.object(vm, 'owns_listeners', side_effect=subprocess.TimeoutExpired('probe', 5)):
+            self.assertFalse(vm.child_owns_listeners(Mock(pid=123), {2230}))
+
     def test_live_child_listener_inspection_failure_is_not_hidden(self):
         child = Mock(pid=123)
         child.poll.return_value = None
@@ -406,6 +422,10 @@ class GuestTests(unittest.TestCase):
         (home / 'installation.json').write_text(json.dumps({'os': config['os'], 'media_sha256': config['media_sha256']}))
         (home / 'installed.json').write_text(json.dumps({'os': config['os']}))
         profile = self.root / f'work{index}.json'
+        if index == 0 and not interrupt:
+            vm.register(config, home)
+            receipt = vm.guest_layers.layer(config)
+            self.addCleanup(Path(receipt['base']).chmod, 0o600)
         profile.write_text(json.dumps(config))
         command = [sys.executable, '-B', str(SCRIPTS / 'guest-vm.py'), 'run', str(profile)]
         if interrupt:
@@ -467,6 +487,9 @@ vm.main(['run', sys.argv[2]])
             status = json.loads(subprocess.check_output([*cli, 'status', str(profile)], timeout=15))
             self.assertEqual((status['phase'], status['pid'], status['launcher_owner']),
                              ('ready', record['pid'], 'absent'))
+            self.assertEqual(status['launch'], record['launch'])
+            self.assertEqual(status['runtime']['accelerator'], os.environ['QEMU_TEST_ACCEL'])
+            self.assertEqual(status['disk_layer'], 'managed' if config['name'] == 'work0' else 'unrecorded')
             self.assertNotEqual(process.pid, record['pid'])
             self.assertEqual(vm.state(config), ('ready', record))
         _, home, profile, config = sessions[0]
@@ -483,7 +506,7 @@ vm.main(['run', sys.argv[2]])
         # A blank disk has no guest OS to handle ACPI. A pending shutdown must block admission.
         with closing(guest_qmp.Qmp(config['qmp_port'])):
             self.assertEqual(vm.state(config), ('ready', record))
-            subprocess.run([*cli, 'stop', str(profile)], check=True, timeout=20)
+            subprocess.run([*cli, 'stop', str(profile), '--if-launch', record['launch']], check=True, timeout=20)
         if vm.alive(record):
             self.assertEqual(vm.state(config)[0], 'stopping')
             subprocess.run([*cli, 'stop', str(profile), '--force'], check=True, timeout=25)
