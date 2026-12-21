@@ -489,7 +489,26 @@ vm.main(['run', sys.argv[2]])
                              ('ready', record['pid'], 'absent'))
             self.assertEqual(status['launch'], record['launch'])
             self.assertEqual(status['runtime']['accelerator'], os.environ['QEMU_TEST_ACCEL'])
-            self.assertEqual(status['disk_layer'], 'managed' if config['name'] == 'work0' else 'unrecorded')
+            layered = config['name'] == 'work0'
+            self.assertEqual(status['disk_layer'], 'managed' if layered else 'unrecorded')
+            # Inspect what this QEMU process actually mounted, independently of
+            # the launch arguments and the on-disk receipt used by status.
+            with control(home, record) as qmp:
+                disks = [item['inserted'] for item in qmp.execute('query-block') if 'inserted' in item]
+            self.assertEqual(len(disks), 1)
+            disk = disks[0]
+            self.assertFalse(disk['ro'])
+            self.assertEqual(disk['drv'], 'qcow2')
+            self.assertEqual(Path(disk['image']['filename']), home / 'disk.qcow2')
+            self.assertEqual(disk['backing_file_depth'], int(layered))
+            if layered:
+                receipt = json.loads((home / vm.guest_layers.LAYER).read_text(encoding='utf-8'))
+                base = disk['image']['backing-image']
+                self.assertEqual(Path(base['filename']), Path(receipt['base']))
+                self.assertEqual(base['format'], 'qcow2')
+                self.assertNotIn('backing-image', base)
+            else:
+                self.assertNotIn('backing-image', disk['image'])
             self.assertNotEqual(process.pid, record['pid'])
             self.assertEqual(vm.state(config), ('ready', record))
         _, home, profile, config = sessions[0]
