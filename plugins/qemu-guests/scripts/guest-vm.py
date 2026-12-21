@@ -567,8 +567,7 @@ def stop(config, home, force, wait=False, *, expected_launch=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['install', 'run', 'stop', 'status', 'plan', 'recover',
-                                           'layer', 'template', 'clone'])
+    parser.add_argument('action', choices=['install', 'run', 'stop', 'status', 'plan', 'recover', 'clone'])
     parser.add_argument('profile', type=Path)
     parser.add_argument('--force', action='store_true', help='force stop the owned guest process')
     parser.add_argument('--wait', action='store_true', help='wait up to 60 seconds for guest exit and cleanup')
@@ -578,17 +577,13 @@ def main(argv=None):
     parser.add_argument('--confirm-clean', action='store_true', help='operator verified remote cleanup out of band')
     parser.add_argument('--report-disposition', choices=['archived', 'lost'],
                         help='explicit operator decision after out-of-band recovery or irrecoverable report loss')
-    parser.add_argument('--base-dir', type=Path, help='private version store on the work disk filesystem')
-    parser.add_argument('--template', type=Path, help='published, generalized template directory')
-    parser.add_argument('--prepare', type=Path, help='reviewed offline Python image generalizer')
+    parser.add_argument('--template', type=Path, help='reviewed template directory for clone')
     parser.add_argument('--specialize', type=Path, help='reviewed offline Python clone provisioning adapter')
     parser.add_argument('--requirements', type=Path, help='Portable project desktop runtime requirements')
     parser.add_argument('--package', action='append', default=[], help='Ubuntu binary runtime package for run (repeatable)')
     args = parser.parse_args(argv)
-    if args.base_dir and args.action not in ('layer', 'template'):
-        raise ValueError('--base-dir requires layer or template')
-    if args.prepare and args.action != 'template' or (args.specialize or args.template) and args.action != 'clone':
-        raise ValueError('Use --prepare with template and --template / --specialize with clone')
+    if (args.specialize or args.template) and args.action != 'clone':
+        raise ValueError('Use --template and --specialize only with clone')
     if args.force and args.action != 'stop':
         raise ValueError('--force requires stop')
     if args.lease is not None and (args.action != 'recover' or not re.fullmatch('[0-9a-f]{32}', args.lease)):
@@ -603,17 +598,12 @@ def main(argv=None):
         raise ValueError('--if-launch requires stop and the original launch ID')
     config = load(args.profile)
     home = Path(config['state_dir'])
-    if args.action in ('layer', 'template', 'clone'):
-        from guest_templates import clone, publish
+    if args.action == 'clone':
+        from guest_clone import clone
         if args.package or args.requirements:
-            raise ValueError('Offline disk maintenance does not change runtime requirements')
+            raise ValueError('Cloning preserves the template runtime requirements')
         check_launch_options(config)
-        if args.action == 'template':
-            record = publish(config, args.base_dir, args.prepare, private_home)
-        elif args.action == 'clone':
-            record = clone(config, args.template, args.specialize, private_home)
-        else:
-            record = guest_layers.layer(config, args.base_dir)
+        record = clone(config, args.template, args.specialize, private_home)
         print(json.dumps({'mode': record['mode'], 'base': record['base'], 'sha256': record['sha256']}))
         return
     if args.action == 'recover':

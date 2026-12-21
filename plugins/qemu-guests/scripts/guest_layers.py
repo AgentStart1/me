@@ -1,5 +1,4 @@
-"""Offline QCOW2 transactions. One immutable image and one persistent writable leaf."""
-from contextlib import contextmanager, nullcontext
+"""Seal new installations on first cold boot and verify managed QCOW2 chains."""
 import hashlib
 import json
 import os
@@ -86,7 +85,8 @@ def readonly(path):
     path.chmod(stat.S_IRUSR)
 
 
-def check_base(record, *, full=False, template=False):
+def check_base(record, *, template=False):
+    """Hash the full base when importing a template, not on routine starts."""
     modes = ('template',) if template else ('private', 'clone')
     if not isinstance(record, dict) or record.get('version') != 1 or record.get('mode') not in modes:
         raise ValueError('Unknown work disk format')
@@ -95,16 +95,16 @@ def check_base(record, *, full=False, template=False):
             or not re.fullmatch('[0-9a-f]{32}', base.parent.name)
             or not re.fullmatch('[0-9a-f]{64}', str(record.get('sha256', '')))
             or fingerprint(base) != record.get('fingerprint') or _file(base).st_nlink != 1
-            or base.stat().st_mode & 0o222 or full and digest(base) != record['sha256']):
+            or base.stat().st_mode & 0o222 or template and digest(base) != record['sha256']):
         raise ValueError('Missing, writable or changed QCOW2 base; restore the original version')
     return base
 
 
-def check_disk(config, home, *, full=False):
+def check_disk(config, home):
     """Run under the launch guard, before opening any writable QEMU disk."""
     disk = home / DISK
     if os.path.lexists(home / PENDING):
-        raise RuntimeError('Interrupted disk transition. Resume layer on the stopped guest')
+        raise RuntimeError('Incomplete disk initialization. Inspect the installation state before starting')
     path = home / LAYER
     if not os.path.lexists(path):
         # Previous releases used a standalone disk. A lost receipt must not turn
@@ -116,7 +116,7 @@ def check_disk(config, home, *, full=False):
         return None
     _file(path)
     record = json.loads(path.read_text(encoding='utf-8'))
-    base = check_base(record, full=full)
+    base = check_base(record)
     if (record.get('guest') != str(home.resolve()) or _file(disk).st_nlink != 1
             or record.get('leaf') != fingerprint(disk)[:2]
             or info(config, disk, base) != record.get('virtual_size')):
@@ -136,127 +136,120 @@ def check_disk(config, home, *, full=False):
     return record
 
 
-@contextmanager
-def offline(config, *, launch_claimed=False):
-    """A disk is eligible only when both launcher and borrower are excluded."""
-    home = Path(config['state_dir'])
-    session = nullcontext() if launch_claimed else lease.guard(home / lease.SESSION)
-    with session, lease.guard(home / lease.TEST), lease.guard(home / lease.STOP):
+def finish_install(config, home):
+    """Finish only an accepted new install. The caller holds the launch guard."""
+    marker = home / BOOTSTRAP
+    if not os.path.lexists(marker) or not (home / 'installed.json').is_file():
+        return
+    with lease.guard(home / lease.TEST), lease.guard(home / lease.STOP):
         check_layout(config)
         check_idle(home)
         if any(os.path.lexists(home / name) for name in (lease.SESSION, lease.TEST, 'running.json')):
-            raise RuntimeError('Stop and recover the original guest before disk maintenance')
+            raise RuntimeError('New installation must be stopped before its first cold boot')
         check_registration(config, home)
         item = registered(home)
-        if not item:
-            raise ValueError('Only registered work guests can be captured')
+        if not item or item.get('clone'):
+            raise ValueError('Expected a registered new installation')
         check_endpoints(item)
         check_endpoints(config)
         check_installation(config, home)
-        if not (home / 'installed.json').is_file():
-            raise ValueError('An accepted installation is required')
+        _file(marker)
+        original = json.loads(marker.read_text(encoding='utf-8'))
         lease.check_scope(home)
-        yield home
+        if not os.path.lexists(home / LAYER) or os.path.lexists(home / PENDING):
+            _seal_install(config, home, original)
+        # A crash can leave the marker behind after the disk receipt was committed.
+        record = check_disk(config, home)
+        if not record or record['mode'] != 'private' or original != {'disk': record['fingerprint'][:2]}:
+            raise RuntimeError('Disk receipt does not match this installation')
+        marker.unlink()
 
 
-def _begin(config, home, root):
+def _install_record(config, home, original):
+    """Derive the record from the installed bytes, even when resuming after a crash."""
+    journal = home / PENDING
     disk = home / DISK
-    if _file(disk).st_nlink != 1:
+    pending = None
+    if os.path.lexists(journal):
+        _file(journal)
+        pending = json.loads(journal.read_text(encoding='utf-8'))
+        if not isinstance(pending, dict) or not isinstance(pending.get('base'), str):
+            raise ValueError('Invalid installation journal')
+        base = Path(pending['base'])
+    else:
+        base = home / 'bases' / uuid.uuid4().hex / 'base.qcow2'
+    if (base.parent.parent != home / 'bases' or base.resolve() != base
+            or base.name != 'base.qcow2' or not re.fullmatch('[0-9a-f]{32}', base.parent.name)):
+        raise ValueError('Expected the private base directory inside the guest state')
+
+    # Before the link exists, the original is still at disk.qcow2. After the
+    # atomic swap only the base path refers to the installed bytes.
+    source = base if pending and os.path.lexists(base) else disk
+    before = fingerprint(source)
+    if original != {'disk': before[:2]}:
+        raise ValueError('Installed disk changed or journal belongs to another installation')
+    if source == disk and _file(disk).st_nlink != 1:
         raise ValueError('Existing aliases to the writable guest disk')
-    size = info(config, disk)
-    before = fingerprint(disk)
-    _image(config, 'check', '-q', '-f', 'qcow2', disk)
-    checksum = digest(disk)
-    if before != fingerprint(disk):
+    size = info(config, source)
+    _image(config, 'check', '-q', '-f', 'qcow2', source)
+    checksum = digest(source)
+    if before != fingerprint(source):
         raise RuntimeError('Source changed while preparing base')
-    directory = root / uuid.uuid4().hex
-    directory.mkdir(mode=0o700, parents=True)
-    if directory.stat().st_dev != disk.stat().st_dev:
-        raise ValueError('Select a private base directory on the same filesystem')
     record = {'version': 1, 'mode': 'private', 'guest': str(home.resolve()),
-              'base': str(directory / 'base.qcow2'), 'virtual_size': size,
-              'fingerprint': before, 'sha256': checksum}
-    write_record(home / PENDING, record)
+              'base': str(base), 'virtual_size': size, 'fingerprint': before, 'sha256': checksum}
+    if pending is None:
+        base.parent.mkdir(mode=0o700, parents=True)
+        if base.parent.stat().st_dev != disk.stat().st_dev:
+            raise ValueError('The private base must reside on the same filesystem as the work disk')
+        write_record(journal, record)
+    else:
+        if 'leaf' in pending:
+            record['leaf'] = pending['leaf']
+        if record != pending:
+            raise ValueError('Disk journal does not match this installation')
+        receipt = home / LAYER
+        if os.path.lexists(receipt):
+            _file(receipt)
+            if json.loads(receipt.read_text(encoding='utf-8')) != record:
+                raise ValueError('Disk receipt conflicts with the installation journal')
     return record
 
 
-def finish_install(config, home):
-    """Caller owns the launch guard. Never auto-convert a legacy disk or a running installer."""
-    marker = home / BOOTSTRAP
-    if not marker.exists() or not (home / 'installed.json').is_file():
-        return
-    _file(marker)
-    if not (home / LAYER).exists():
-        if (home / PENDING).exists():
-            raise RuntimeError('Resume interrupted conversion with layer before launching')
-        if json.loads(marker.read_text()) != {'disk': fingerprint(home / DISK)[:2]}:
-            raise RuntimeError('Installed disk changed before its first cold boot')
-        layer(config, launch_claimed=True)
-    check_disk(config, home)
-    marker.unlink()
-
-
-def layer(config, root=None, *, launch_claimed=False):
-    """Freeze the original bytes in place. The legacy disk name changes atomically."""
-    with offline(config, launch_claimed=launch_claimed) as home:
-        if root is None:
-            root = home / 'bases'
-        root = root.expanduser().resolve()
-        journal = home / PENDING
-        disk = home / DISK
-        if os.path.lexists(journal):
-            _file(journal)
-            record = json.loads(journal.read_text(encoding='utf-8'))
-        else:
-            current = check_disk(config, home, full=True)
-            if current:
-                return current
-            record = _begin(config, home, root)
-        base = Path(record['base'])
-        if (record.get('version') != 1 or record.get('mode') != 'private'
-                or record.get('guest') != str(home.resolve())
-                or base.parent.parent != root or base.resolve() != base or base.name != 'base.qcow2'
-                or not re.fullmatch('[0-9a-f]{32}', base.parent.name)):
-            raise ValueError('Resume the original layer transaction with the same base directory')
-        # A hard link preserves the complete original without a copy or a gap in
-        # disk.qcow2. Only the verified leaf may replace its old directory entry.
-        if not os.path.lexists(base):
-            if fingerprint(disk) != record['fingerprint'] or _file(disk).st_nlink != 1:
-                raise RuntimeError('Original work disk changed')
-            try:
-                os.link(disk, base)
-            except OSError:
-                # If no link was published there is nothing to roll forward.
-                # A different same-volume store can be selected on the next try.
-                if (not os.path.lexists(base) and _file(disk).st_nlink == 1
-                        and fingerprint(disk) == record['fingerprint']):
-                    journal.unlink()
-                    base.parent.rmdir()
-                raise
-        if fingerprint(base) != record['fingerprint']:
-            raise RuntimeError('Interrupted transition no longer owns the original image')
-        if disk.samefile(base):
-            if _file(base).st_nlink != 2:
-                raise RuntimeError('Unexpected alias to the base')
-            # Never reopen a partial image from a killed qemu-img writer. Each
-            # attempt owns a new name and validates it before recording its ID.
-            with tempfile.TemporaryDirectory(prefix='.layer-', dir=home) as scratch:
-                staged = Path(scratch) / DISK
-                overlay(config, base, staged)
-                record['leaf'] = fingerprint(staged)[:2]
-                write_record(journal, record)
-                with defer_cancellation():
-                    lease.check_scope(home)
-                    if (not disk.samefile(base) or fingerprint(base) != record['fingerprint']
-                            or _file(staged).st_nlink != 1 or fingerprint(staged)[:2] != record['leaf']):
-                        raise RuntimeError('Disk changed before overlay commit')
-                    os.replace(staged, disk)
-        if (_file(base).st_nlink != 1 or info(config, disk, base) != record['virtual_size']
-                or fingerprint(disk)[:2] != record.get('leaf')):
-            raise RuntimeError('Unverified disk handoff')
-        readonly(base)
-        check_base(record)
-        lease.check_scope(home)
-        write_record(home / LAYER, record)
-        journal.unlink()
-        return record
+def _seal_install(config, home, original):
+    record = _install_record(config, home, original)
+    base = Path(record['base'])
+    disk = home / DISK
+    journal = home / PENDING
+    lease.check_scope(home)
+    # A hard link preserves the complete original without a copy or a gap in
+    # disk.qcow2. Only the verified leaf may replace its old directory entry.
+    if not os.path.lexists(base):
+        if fingerprint(disk) != record['fingerprint'] or _file(disk).st_nlink != 1:
+            raise RuntimeError('Original work disk changed')
+        os.link(disk, base)
+    if fingerprint(base) != record['fingerprint']:
+        raise RuntimeError('Interrupted transition no longer owns the original image')
+    if disk.samefile(base):
+        if _file(base).st_nlink != 2:
+            raise RuntimeError('Unexpected alias to the base')
+        # Never reopen a partial image from a killed qemu-img writer. Each
+        # attempt owns a new name and validates it before recording its ID.
+        with tempfile.TemporaryDirectory(prefix='.layer-', dir=home) as scratch:
+            staged = Path(scratch) / DISK
+            overlay(config, base, staged)
+            record['leaf'] = fingerprint(staged)[:2]
+            write_record(journal, record)
+            with defer_cancellation():
+                lease.check_scope(home)
+                if (not disk.samefile(base) or fingerprint(base) != record['fingerprint']
+                        or _file(staged).st_nlink != 1 or fingerprint(staged)[:2] != record['leaf']):
+                    raise RuntimeError('Disk changed before overlay commit')
+                os.replace(staged, disk)
+    if (_file(base).st_nlink != 1 or _file(disk).st_nlink != 1
+            or fingerprint(disk)[:2] != record.get('leaf') or info(config, disk, base) != record['virtual_size']):
+        raise RuntimeError('Unverified disk handoff')
+    readonly(base)
+    check_base(record)
+    lease.check_scope(home)
+    write_record(home / LAYER, record)
+    journal.unlink()

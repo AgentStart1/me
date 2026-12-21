@@ -57,33 +57,28 @@ python scripts/whpx_runtime.py
 
 ### 磁盘分层与克隆
 
-先借用符合条件的空闲实例。并行测试需要另一台工作机时，优先使用已审核的兼容模板。没有模板再安装。单机使用持久可写的 `disk.qcow2`，只依赖一份不可变、版本独立的 QCOW2 底盘。增量盘与原机各写各的。关闭虚拟机后仍保留运行依赖。分层仅涉及工作机系统盘，Alpine 后端、安装介质和每台机器自己的固件变量另行管理。
+优先借用兼容的空闲实例。需要独立工作机时，有已审核的兼容模板就用 `clone`，否则用 `install` 全新安装。分层仅涉及工作机系统盘，Alpine 后端、安装介质和每台机器的固件变量另行管理。
 
-**保留现有系统**
+**新安装的私有底盘**
 
-新安装先在独立磁盘完成安装和验收。停机后的首次 `run` 在启动前固定初始底盘。旧版单盘可以继续原样使用，或正常停机后显式转换。确认实例、端口与租约均空闲，在支持硬链接的同一文件系统选择私有版本目录。省略 `--base-dir` 时使用本机状态目录中的 `bases`。
+新机先在独立系统盘完成安装和验收。正常关机后的首次 `run` 将该盘固定为状态目录 `bases` 下的只读底盘，并为本机建立持久可写的 `disk.qcow2`。这一步要求文件系统支持硬链接。后续写入只进入增量盘，停机后仍保留。私有底盘可能含有本机身份和用户数据，不能用作克隆模板。旧版单盘继续按原布局运行。
 
-```bash
-python scripts/guest-vm.py layer /private/guest.json --base-dir /private/bases
-python scripts/guest-vm.py status /private/guest.json
-```
+如果首次冷启动在建立增量盘时中断，保留原目录、磁盘和记录，确认实例已停机且无占用后，用相同配置重试 `run`。冷启动检查文件身份、容量、修改时间、只读属性和父子链。备份和恢复时保留完整依赖关系。不要移动底盘、向底盘提交变更或把增量盘作为新底盘。
 
-`layer` 保留原磁盘文件的数据，校验空白增量盘与原盘内容后原子替换工作盘入口。重复执行只复核已有布局。中断会留下 `disk-layer.pending.json`，用相同参数接续。冷启动核对文件身份、容量、最后写入时间、只读属性及父子链。常规启动不重复读取整块底盘，恢复备份或怀疑底盘变化时先在停机状态重跑 `layer`，核实完整 SHA-256。切勿直接删除记录、移动底盘、向底盘提交变更或把增量盘继续作为底盘使用。备份和恢复时保留完整依赖关系。内置快照、外置数据文件或其他工具的差分链需要先核对格式和可迁移性，工具拒绝无法确认的布局。
+**从现成模板克隆**
 
-**从已安装系统创建独立实例**
-
-私有底盘含原机身份及历史内容，不能直接作为共享模板。以下示例用于可信、全新、从未存放项目数据或个人凭据的 Ubuntu 标准安装。先确认允许制作模板，源工作机已正常关机，宿主具备 [virt-sysprep](https://libguestfs.org/virt-sysprep.1.html)，客户机支持 [cloud-init clean](https://docs.cloud-init.io/en/latest/reference/cli.html) 相应选项。准备脚本只操作单独导出的副本。它清理 SSH 身份、机器标识、历史记录与初始化状态，无法识别任意应用保存的敏感数据。用过的系统须按其实际内容另行审查并提供清理程序。
+`--template` 指向含 `template.json` 和只读 `base.qcow2` 的版本目录。只使用已核验来源、无历史身份和敏感数据的模板。克隆前会核对底盘摘要、磁盘容量、系统、安装介质、测试账户和运行时。目标配置须使用新名称、全新状态目录、独立端口和受管 SSH 访问密钥。克隆保留模板的桌面及 Appium 安装模式。
 
 ```bash
-python scripts/guest-vm.py template /private/source.json --base-dir /private/bases \
-  --prepare scripts/prepare-ubuntu-template.py
-python scripts/guest-vm.py clone /private/new.json --template /private/bases/<version>
+python scripts/guest-vm.py clone /private/new.json --template /private/bases/0123456789abcdef0123456789abcdef
 python scripts/guest-vm.py run /private/new.json
 ```
 
-用第一步返回的 `base` 所在版本目录替换示例中的 `<version>`。旧版回执无法证实原始测试账户或运行时摘要时可继续复用原机和私有分层，暂不支持发布。发布时从系统盘当前完整视图生成单层副本，成功后生成 `template.json`。不要覆盖旧版本。目标配置保留相同 OS、介质、测试账户、磁盘容量、桌面与图形运行时，另给新名称、全新状态目录、独立端口和受管 SSH 访问密钥。启动前检查模板来源、摘要和硬件配置。克隆会生成自己的工作盘、初始化记录和注册信息，不复制源机验收回执、租约或 SSH 主机密钥记录。Ubuntu 在首次验收使用独立 NoCloud seed，核对介质摘要和客户机实例标识，不能用自定义验收替代。新装、续装和分层启动都检查独立、可写且持久的系统盘。`if=none` 须用 `-device` 绑定系统盘，禁止使用 `-set` 事后覆盖。其他介质使用只读模式，保留示例中 OpenCore 的临时写层。附加固件可写变量使用 `{state}/vars.fd`，`-readconfig` 仅用于不覆盖运行资源和磁盘的硬件配置。克隆中断时检查目标目录，完整发布但尚未注册的实例可用 `run` 重新检查冲突并完成注册。首次验收前保持创建时的名称和端口。未发布的 `.clone-*` 目录留作私有诊断。克隆保留模板的 Appium 安装模式。切换模式请选兼容模板或全新安装。
+把示例路径换成实际的配置文件和模板目录。每个克隆独立保存工作盘、初始化记录和注册信息。首次验收前保持创建时的名称和端口。克隆中断时检查目标目录。目录完整但尚未注册的实例可用 `run` 重新检查冲突并完成注册。保留未完成的 `.clone-*` 目录供私下诊断。
 
-`--prepare` 和 `--specialize` 仅接受操作者明确选择并审查过的宿主 Python 脚本，不能从项目或镜像自动加载。准备脚本接收 OS 和独立磁盘副本路径，完成平台通用化与数据清理后向标准输出写入 JSON `{"version":1,"os":"ubuntu","generalized":true}`。其他平台将 OS 改为实际值。Windows、macOS 等非 Ubuntu 克隆还必须指定 `--specialize`，为增量盘准备独立身份、访问配置和必要的固件变量，避免共享可写介质。该脚本接收 OS、增量盘和实例 JSON 路径。输入含 `instance-id`、`local-hostname` 和 `user`（`name`、`ssh_authorized_keys`），成功输出 `{"version":1,"os":"windows","instance-id":"<对应标识>"}`。两类脚本均须正常退出，日志写入标准错误。未准备对应平台适配器时使用已有实例或独立安装。返回回执仅用于确认脚本执行，发布者仍须验证模板已清理。
+Ubuntu 使用独立的 NoCloud 介质，首次验收核对介质摘要和客户机实例标识，不能用自定义验收替代。Windows、macOS 等其他平台还须提供 `--specialize`，为增量盘准备独立身份、访问配置和必要的固件变量。仅使用操作者明确选择并审查过的宿主 Python 脚本。脚本依次接收 OS、增量盘和实例 JSON 路径。输入含 `instance-id`、`local-hostname` 和 `user`（`name`、`ssh_authorized_keys`）。脚本须正常退出，向标准输出写入如 `{"version":1,"os":"windows","instance-id":"<对应标识>"}` 的回执，日志写入标准错误。
+
+新装、续装和分层启动都检查独立、可写且持久的系统盘。`if=none` 须用 `-device` 绑定系统盘，禁止使用 `-set` 事后覆盖。其他介质使用只读模式，保留示例中 OpenCore 的临时写层。附加固件可写变量使用 `{state}/vars.fd`，`-readconfig` 仅用于不覆盖运行资源和磁盘的硬件配置。
 
 ### Ubuntu 原生测试
 

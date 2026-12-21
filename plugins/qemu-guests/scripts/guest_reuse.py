@@ -102,7 +102,7 @@ def check_installation(config, home):
             raise ValueError('Invalid desktop initialization receipt')
     expected = installation_record(config, initialization)
     if isinstance(actual, dict) and 'ssh_user' not in actual:
-        # Legacy state can still run. Publishing a template requires the full receipt.
+        # Older installation records did not store the test account.
         expected.pop('ssh_user')
     # Original installers supported only x86_64 with Appium and recorded
     # virgl explicitly. Do not infer newly added capabilities on old disks.

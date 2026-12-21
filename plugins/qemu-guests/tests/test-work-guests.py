@@ -486,6 +486,11 @@ try { Verify-Session; exit 3 } catch { if ($_ -notmatch 'Expected console') { th
         self.assertFalse((home / 'installed.json').exists())
         self.assertFalse((home / 'session.lock').exists())
 
+    @staticmethod
+    def unlock_bases(home):
+        for base in (home / 'bases').glob('*/base.qcow2'):
+            base.chmod(0o600)
+
     def native_fixture(self, index, interrupt=None):
         accelerator = os.environ.get('QEMU_TEST_ACCEL')
         if not accelerator:
@@ -513,8 +518,10 @@ try { Verify-Session; exit 3 } catch { if ($_ -notmatch 'Expected console') { th
         profile = self.root / f'work{index}.json'
         if index == 0 and not interrupt:
             vm.register(config, home)
-            receipt = vm.guest_layers.layer(config)
-            self.addCleanup(Path(receipt['base']).chmod, 0o600)
+            # Exercise the first cold run through the actual launcher.
+            vm.write_record(home / vm.guest_layers.BOOTSTRAP,
+                            {'disk': vm.guest_layers.fingerprint(home / 'disk.qcow2')[:2]})
+            self.addCleanup(self.unlock_bases, home)
         profile.write_text(json.dumps(config))
         command = [sys.executable, '-B', str(SCRIPTS / 'guest-vm.py'), 'run', str(profile)]
         if interrupt:
