@@ -33,6 +33,8 @@ enum LoadState<Value> {
 
 使用穷尽的 `switch`。仅当缺失值合法时，成功状态才使用 `Value?`。
 
+若新请求会取代旧请求，可用 `case loading(requestID: Int)` 或由 actor 保存标识。
+
 ## 并发安全
 
 - 共享状态使用 actor 或已有的隔离管理者。`@MainActor` 用于与 UI 绑定的状态，不应覆盖全部计算。操作挂起期间，actor 可以处理其他任务；提交结果前重新检查请求标识。
@@ -52,7 +54,9 @@ import Synchronization
 final class ResourceReader: Sendable {
     enum ReadError: Error { case closed }
     private let task: Task<String, Error>
-    private let closing = Mutex(false)
+    private let waiters = Mutex<[CheckedContinuation<Void, Never>]?>([])
+
+    private var isClosing: Bool { waiters.withLock { $0 == nil } }
 
     init(read: @escaping @Sendable () async throws -> String) {
         task = Task {
@@ -62,20 +66,33 @@ final class ResourceReader: Sendable {
     }
 
     func resolve() async throws -> String {
-        guard !closing.withLock({ $0 }) else { throw ReadError.closed }
+        guard !isClosing else { throw ReadError.closed }
         try Task.checkCancellation()
         let value = try await task.value
         try Task.checkCancellation()
-        guard !closing.withLock({ $0 }) else { throw ReadError.closed }
+        guard !isClosing else { throw ReadError.closed }
         return value
     }
 
     func close() {
-        closing.withLock { $0 = true }
+        let pending = waiters.withLock { list in
+            defer { list = nil }
+            return list
+        }
+        guard let pending else { return }
         task.cancel()
+        for waiter in pending { waiter.resume() }
     }
 
     func waitUntilClosed() async -> Result<String, Error> {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let alreadyClosing = waiters.withLock { list in
+                guard list != nil else { return true }
+                list?.append(waiter)
+                return false
+            }
+            if alreadyClosing { waiter.resume() }
+        }
         return await task.result
     }
 }
@@ -83,7 +100,9 @@ final class ResourceReader: Sendable {
 
 `reader.close()` 先拒绝新请求，在锁外调用可重复执行的 `cancel()`，避免取消处理器重入时死锁。读取必须协作响应取消，在返回或抛错前完成清理。同步释放可用 `defer`。执行器需要运行到任务结束。
 
-需要确认结束时，检查 `await reader.waitUntilClosed()` 返回的 `Result`。取消等待者不会取消清理，也不保证等待立即返回。读取期间可能发生关闭，因此交付读取结果前再次检查状态。
+空数组表示尚无等待者，`nil` 表示关闭已发起。注册和取走列表使用同一把锁，锁外恢复等待者。提前等待会保留续体，所有者必须调用 `close()`。
+
+需要确认结束时，检查 `await reader.waitUntilClosed()` 返回的 `Result`。取消等待者不会取消清理，也不保证等待立即返回。读取期间可能发生关闭，因此以返回成功值前的最后一次状态检查为交付时点。关闭等待返回的读取结果供所有者检查取消和失败。
 
 ## 官方参考
 

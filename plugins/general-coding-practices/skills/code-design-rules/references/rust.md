@@ -33,6 +33,8 @@ enum LoadState<T, E> {
 
 使用穷尽的 `match`。仅当缺失值合法时，才在 `Success` 内使用 `Option<T>`；不要靠 `unwrap` 补救无效的状态模型。
 
+若多个请求会相互取代，可用 `Loading(u64)` 保存请求代次，或由状态管理者持有代次。
+
 ## 并发安全
 
 - 优先使用所有权和消息传递。不含 `.await` 的短临界区可以使用标准 mutex；只有设计需要时才使用异步 mutex。不要持有阻塞 mutex 的 guard 跨越挂起点。
@@ -71,8 +73,10 @@ impl ResourceReader {
                 biased;
                 _ = &mut stopping => {}
                 value = read => {
-                    tx.send_replace(Some(value));
-                    let _ = stopping.await;
+                    if matches!(stopping.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+                        tx.send_replace(Some(value));
+                        let _ = stopping.await;
+                    }
                 }
             }
             drop(tx);
@@ -101,11 +105,17 @@ impl ResourceReader {
 }
 ```
 
-同步代码可以直接调用 `reader.close()`，无需进入运行时。首次调用取走发送端，此后 `subscribe()` 返回 `None`。读取中收到信号时，[`select!`](https://docs.rs/tokio/latest/tokio/macro.select.html) 丢弃读取 future，再执行 `release`。读取先完成时，任务发布结果后等待关闭。丢弃读取器也会关闭发送端。
+同步代码可以直接调用 `reader.close()`，无需进入运行时。首次调用取走发送端，此后 `subscribe()` 返回 `None`。读取中收到信号时，[`select!`](https://docs.rs/tokio/latest/tokio/macro.select.html) 丢弃读取 future，再执行 `release`。
+
+`biased` 只规定轮询顺序。读取完成后再用 `try_recv()` 检查关闭信号。以观察到通道仍为空的时刻提交结果，之后即使与关闭并发，已有订阅者仍可收到该结果。丢弃读取器也会关闭发送端。
 
 接收端用 `rx.wait_for(Option::is_some).await` 等待读取结果，不跨 `.await` 持有返回的借用。通道关闭只表示不会再发布结果。
 
-先调用 `close()`，需要确认释放完成时再调用 `reader.wait_closed().await`，检查任务和释放结果。`wait_closed(self)` 消耗读取器，直接交出可等待的 [`JoinHandle`](https://docs.rs/tokio/latest/tokio/task/struct.JoinHandle.html)，避免等待时仍持有关闭信号的发送端。取消等待会丢弃句柄，收尾任务仍由运行时驱动。保持运行时运转至收尾结束，不要对收尾任务调用 `abort()`。
+先调用 `close()`，需要确认释放完成时再调用 `reader.wait_closed().await`，检查任务和释放结果。`wait_closed(self)` 消耗读取器，直接交出可等待的 [`JoinHandle`](https://docs.rs/tokio/latest/tokio/task/struct.JoinHandle.html)，避免等待时仍持有关闭信号的发送端。
+
+只有一个调用方能取得句柄。取消等待会丢弃句柄，无法再次等待或取得释放错误，收尾任务仍由运行时驱动。
+
+保持运行时运转至收尾结束，不要对收尾任务调用 `abort()`。读取和释放应以 `Result` 报告失败。读取 panic 可能跳过 `release`，任务被强制中止或运行时提前退出时也无法保证异步释放。需要观察释放失败时由所有者保留句柄并等待。
 
 ## 官方参考
 

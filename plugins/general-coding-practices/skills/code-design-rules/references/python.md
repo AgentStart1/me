@@ -25,9 +25,11 @@
 
 将状态建模为独立 dataclass 的联合，例如 `Idle`、`Loading`、`Success(value)` 和 `Failure(cause)`。必需数据通过构造函数传入，只有缺失合法时才使用 `None`，并验证外部输入。Python 类型注解和 `match` 本身不保证运行时类型有效或分支穷尽；使用项目的类型检查器，并显式处理不支持的事件。
 
+若请求会相互取代，可为 `Loading` 增加 `request_id` 字段，或由状态管理者保存标识。发布结果前核对当前标识。
+
 ## 并发安全
 
-事件循环线程上避免使用线程锁，使用 asyncio 同步原语。
+同一事件循环内使用 asyncio 同步原语，避免在线程锁上阻塞事件循环。跨线程同步只在必要边界使用短临界区。
 
 ## 接口文档与验证
 
@@ -49,32 +51,57 @@ class ResourceReader:
         self._loop = asyncio.get_running_loop()
         self._gate = Lock()
         self._closing = False
+        self._started_closing = asyncio.Event()
         self._task = self._loop.create_task(read)
         self._pending.add(self._task)
-        self._task.add_done_callback(self._pending.discard)
+        self._task.add_done_callback(self._observe)
 
-    def resolve(self) -> asyncio.Future[str]:
+    @staticmethod
+    def _observe(task: asyncio.Task[str]) -> None:
+        ResourceReader._pending.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            task.get_loop().call_exception_handler({
+                "message": "Reader failed", "exception": error, "task": task
+            })
+
+    def _check_open(self) -> None:
         with self._gate:
             if self._closing:
                 raise RuntimeError("Reader closed")
-        return asyncio.shield(self._task)
+
+    async def resolve(self) -> str:
+        self._check_open()
+        value = await asyncio.shield(self._task)
+        self._check_open()
+        return value
 
     def close(self) -> None:
         with self._gate:
             if self._closing:
                 return
             self._closing = True
-        self._loop.call_soon_threadsafe(self._task.cancel)
+        self._loop.call_soon_threadsafe(self._begin_close)
+
+    def _begin_close(self) -> None:
+        self._started_closing.set()
+        self._task.cancel()
 
     async def wait_closed(self) -> None:
+        await self._started_closing.wait()
         await asyncio.wait({self._task})
         if not self._task.cancelled():
             self._task.result()
 ```
 
-创建、读取和等待使用同一个事件循环。`reader.close()` 也可从没有事件循环的线程调用，它立即拒绝新请求，通过 [`call_soon_threadsafe`](https://docs.python.org/3/library/asyncio-eventloop.html#asyncio.loop.call_soon_threadsafe) 只投递一次取消。原循环必须继续运行。`_pending` 保留任务的强引用，直到读取协程执行完自己的 `finally`，即使调用方已丢弃读取器。
+创建、读取和等待使用同一个事件循环。仅为跨线程关闭，用短时线程锁保护关闭标志，锁内不等待、不调用外部代码。`reader.close()` 也可从没有事件循环的线程调用，它立即拒绝新请求，通过 [`call_soon_threadsafe`](https://docs.python.org/3/library/asyncio-eventloop.html#asyncio.loop.call_soon_threadsafe) 只投递一次取消。原循环必须继续运行。
 
-[`shield`](https://docs.python.org/3/library/asyncio-task.html#shielding-from-cancellation) 隔离读取等待者的取消。关闭后可选用 `await reader.wait_closed()` 确认结束。`asyncio.wait` 让等待者能独立取消，`result()` 传播读取失败。需要报告的错误应在任务或完成回调中处理，避免依赖有人等待。
+`_pending` 保留任务的强引用，直到任务结束。读取协程应在执行期间获取资源并在 `finally` 中释放，确保取消时也能清理。
+
+[`shield`](https://docs.python.org/3/library/asyncio-task.html#shielding-from-cancellation) 隔离读取等待者的取消。`await reader.resolve()` 在成功返回前再次检查关闭标志，以这次检查为交付时点。
+
+可用 `await reader.wait_closed()` 确认结束。`asyncio.wait` 让等待者能独立取消，`result()` 传播读取失败。提前等待时，先等关闭信号，再等任务退出。
+
+完成回调将所有非取消异常报告给事件循环，即使无人等待也会执行。等待者仍可取得异常，应避免重复记录。
 
 ## 官方参考
 
