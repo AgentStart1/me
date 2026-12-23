@@ -2,15 +2,17 @@
 
 ## 原生机制与执行上下文
 
-- 优先使用 `coroutineScope`、`supervisorScope`、`withContext`、`Flow`、`Channel`、`Mutex`、`Semaphore`、`StateFlow` 和 `SharedFlow` 等协程 API。复用生命周期匹配的应用或组件作用域，根据失败隔离需求选择监督机制。
+- 优先使用 `coroutineScope`、`supervisorScope`、`withContext`、`Flow`、`Channel`、`Mutex`、`Semaphore`、`StateFlow` 和 `SharedFlow` 等协程 API。
 - 新设计避免围绕原始 `Thread`、`thread`、`Runnable`、`HandlerThread`、`Executor`、`ExecutorService`、`Future` 或直接管理 Java 线程池展开。隔离必要的 Java 互操作，明确取消和关闭行为。
-- 协程路径中避免 `synchronized`、监视器锁、`wait`/`notify`/`notifyAll` 和 `ReentrantLock`。优先采用明确的状态归属、actor、不可变快照、`Mutex.withLock` 或 channel。状态更新锁内避免执行可挂起的 I/O。
 - 使用 `delay`，而非 `Thread.sleep`。无法避免的阻塞 I/O 放到适当的调度器；计算任务使用适合 CPU 工作的调度器。
-- 将 `runBlocking` 限制在小型同步边界，例如 CLI 入口、旧系统集成或无法使用协程测试 API 的测试。说明为什么难以使用挂起接口；协程测试优先使用 `runTest`。
-- 映射失败时重新抛出 `CancellationException`，`runCatching` 也会捕获它。仅切换调度器并不能让任意阻塞调用支持取消。
-- 生命周期作用域限定任务存活时间，但不能阻止旧请求在新请求之后发布结果。在状态管理者提交结果时检查请求标识或代次。
+- 仅切换调度器并不能让任意阻塞调用支持取消。
+- 将 `runBlocking` 限制在小型同步边界，例如 CLI 入口、旧系统集成或无法使用协程测试 API 的测试。说明为什么难以使用挂起接口。
 
-## 按任务归属设计协程接口
+## 任务归属与取消
+
+- 复用生命周期匹配的应用或组件作用域，根据失败隔离需求选择监督机制。
+- 映射失败时重新抛出 `CancellationException`，`runCatching` 也会捕获它。
+- 在任务的 `finally` 中释放本次操作取得的资源。确需挂起清理时，将 `withContext(NonCancellable)` 限制在必要的清理步骤内，并保证调度器仍可用。
 
 直接调用挂起成员函数或 `suspend () -> T` 类型的属性时，代码从调用方的协程上下文开始执行。把它声明为类成员不会自动绑定对象的作用域。
 
@@ -40,9 +42,14 @@ sealed interface LoadState<out T> {
 
 结果必须非空时使用 `Success<Result>`；仅当不存在结果也是合法成功时，才使用 `Success<Result?>`。通过已有状态管理者（例如 `StateFlow`）发布快照，不修改已发布快照背后的对象。
 
+## 并发安全
+
+- 协程路径中避免 `synchronized`、监视器锁、`wait`/`notify`/`notifyAll` 和 `ReentrantLock`。优先采用明确的状态归属、actor、不可变快照、`Mutex.withLock` 或 channel。状态更新锁内避免执行可挂起的 I/O。
+- 生命周期作用域限定任务存活时间，但不能阻止旧请求在新请求之后发布结果。在状态管理者提交结果时检查请求标识或代次。
+
 ## 接口文档与验证
 
-只有能补充签名未表达的约定时，才使用 KDoc 链接以及 `@param`、`@return` 或 `@throws`。按需说明作用域和调度器的管理责任，以及 Flow 的收集语义。使用协程测试调度器和适当的单元或集成测试验证；Android 生命周期变更也可能需要 Android 测试。
+只有能补充签名未表达的约定时，才使用 KDoc 链接以及 `@param`、`@return` 或 `@throws`。按需说明作用域和调度器的管理责任，以及 Flow 的收集语义。协程测试优先使用 `runTest`。使用协程测试调度器和适当的单元或集成测试验证；Android 生命周期变更也可能需要 Android 测试。
 
 ## 资源读取与异步关闭示例
 
@@ -83,7 +90,7 @@ class ResourceReader(parent: CoroutineScope, private val source: ResourceSource)
 - `isCompleted` 包含失败和取消，判断就绪时还要排除 `isCancelled`。未就绪时 `resolve()` 直接抛出 `IllegalStateException`。读取开始后，取消等待者不会自动停止读取，调用方可以通过返回句柄的 `cancel()` 取消该次读取。
 - 即使从未初始化或初始化失败，也要在使用结束时调用 `reader.close()`。它可以重复调用，只取消读取器自己的任务。父作用域仍可运行，父作用域取消也会向下传播。
 - Android 中，若读取器归 Activity 所有，可在 [`Activity.onDestroy()`](https://developer.android.com/reference/android/app/Activity#onDestroy()) 直接调用 `reader.close()`，无需启动协程或阻塞主线程。需要确认清理结束时，再从读取器作用域外的有效协程调用 `reader.awaitClosed()`。
-- 在任务的 `finally` 中释放本次操作取得的资源。确需挂起清理时，将 `withContext(NonCancellable)` 限制在必要的清理步骤内，并保证调度器仍可用。即使没有人调用 [`join()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-job/join.html) 或等待者被取消，子任务仍会完成清理。`source` 由外部管理。
+- 即使没有人调用 [`join()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-job/join.html) 或等待者被取消，子任务仍会完成清理。`source` 由外部管理。
 
 本例用 `SupervisorJob` 隔离各次请求的失败，调用方用 `Deferred.await()` 获取结果或观察异常。任务被取消或等待者自身被取消时，`await()` 抛出 `CancellationException`。`Job.join()` 只等待结束，不会转抛目标任务的失败或取消。
 
