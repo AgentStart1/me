@@ -35,6 +35,8 @@ type LoadState<T> =
 
 TypeScript 使用可辨识联合类型和穷尽的 `switch`/`never` 检查。JavaScript 使用带标签的对象，并在边界验证必需字段；JSDoc 可以描述变体，但不会在运行时强制执行。通过已有 store、reducer 或管理者发布完整快照。
 
+若新请求会取代旧请求，可为 `loading` 变体添加 `readonly requestId: number`，或由 store 保存标识。
+
 ## 并发安全
 
 发布结果时，即使支持中止，也要检查操作是否仍属于当前请求。
@@ -56,12 +58,13 @@ async function readText(url: URL, signal: AbortSignal): Promise<string> {
 }
 ```
 
-以下 JavaScript 示例用 JSDoc 标明类型。
+以下 JavaScript 示例用 JSDoc 标明类型，需要支持 `Promise.withResolvers()` 的环境。
 
 ```javascript
 class ResourceReader {
   #stop = new AbortController();
   #settled;
+  #closing = Promise.withResolvers();
 
   /** @param {(signal: AbortSignal) => Promise<string>} read */
   constructor(read) {
@@ -77,10 +80,13 @@ class ResourceReader {
   }
 
   close() {
+    if (this.#stop.signal.aborted) return;
     this.#stop.abort();
+    this.#closing.resolve();
   }
 
   async waitClosed() {
+    await this.#closing.promise;
     const [result] = await this.#settled;
     return result;
   }
@@ -89,7 +95,9 @@ class ResourceReader {
 
 构造时就用 [`allSettled`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled) 记录读取结果，避免首个等待者到来前发生未处理的拒绝。同步回调直接调用 `reader.close()`。中止信号立即生效，重复调用不会重复触发中止。底层操作须响应信号，在自己的 `finally` 中完成必要清理后再结束。
 
-需要确认结束时，再调用 `await reader.waitClosed()`，检查返回的 `status` 和失败时的 `reason`。放弃等待或等待超时不会影响清理。事件循环必须继续运行，不能依赖页面卸载后仍有机会执行异步代码。
+`resolve()` 在成功交付前再次检查中止信号。提前等待关闭时，即使读取已有结果，也要等到发起关闭。
+
+需要确认结束时，再调用 `await reader.waitClosed()`，检查返回的 `status` 和失败时的 `reason`。返回值供所有者检查读取和清理的结果。需要报告失败时由所有者检查拒绝原因，放弃等待或等待超时不会影响清理。事件循环必须继续运行，不能依赖页面卸载后仍有机会执行异步代码。
 
 ## 官方参考
 

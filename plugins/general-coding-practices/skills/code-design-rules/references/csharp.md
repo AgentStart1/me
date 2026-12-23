@@ -26,6 +26,8 @@
 
 支持时使用封闭的变体模型，或采用构造与派生类型受控的抽象 record。只在 `Success<T>` 中放置 `Value`，只在失败类型中放置 `Cause`；可空引用注解不强制保证运行时不变量。不要假定所有支持的语言版本都会对 record 层次提供穷尽性编译检查；显式处理不支持的状态和事件。
 
+若请求会相互取代，可让 `Loading` 记录请求标识，或由状态管理者保存标识。即使传递了取消令牌，发布结果前仍要核对当前标识。
+
 ## 并发安全
 
 小型同步临界区仍可使用 `lock`，但不要在其中 await。
@@ -60,10 +62,12 @@ sealed class ResourceReader : IAsyncDisposable
         closed = FinishAsync();
     }
 
-    public Task<string> ResolveAsync(CancellationToken waiter = default)
+    public async Task<string> ResolveAsync(CancellationToken waiter = default)
     {
         ObjectDisposedException.ThrowIf(closing.Task.IsCompleted, this);
-        return work.WaitAsync(waiter);
+        var value = await work.WaitAsync(waiter).ConfigureAwait(false);
+        ObjectDisposedException.ThrowIf(closing.Task.IsCompleted, this);
+        return value;
     }
 
     public void Close() => closing.TrySetResult();
@@ -83,9 +87,14 @@ sealed class ResourceReader : IAsyncDisposable
     private async Task<ExceptionDispatchInfo?> FinishAsync()
     {
         await closing.Task.ConfigureAwait(false);
-        try { await Task.WhenAll(stop.CancelAsync(), work).ConfigureAwait(false); }
-        catch (OperationCanceledException ex) when (ex.CancellationToken == stop.Token) { }
-        catch (Exception ex) { return ExceptionDispatchInfo.Capture(ex); }
+        var all = Task.WhenAll(stop.CancelAsync(), work);
+        try { await all.ConfigureAwait(false); }
+        catch (OperationCanceledException ex)
+            when (all.IsCanceled && ex.CancellationToken == stop.Token) { }
+        catch (Exception ex)
+        {
+            return ExceptionDispatchInfo.Capture(all.Exception?.Flatten() ?? ex);
+        }
         finally { stop.Dispose(); }
         return null;
     }
@@ -94,7 +103,11 @@ sealed class ResourceReader : IAsyncDisposable
 
 同步回调只需调用 `reader.Close()`。首次调用立即拒绝新请求，唤醒构造时安排好的 `FinishAsync()`。它等待 [`CancelAsync()`](https://learn.microsoft.com/en-us/dotnet/api/system.threading.cancellationtokensource.cancelasync?view=net-8.0) 的回调和读取任务都结束后才释放令牌源。读取须响应令牌，运行时和读取依赖的执行上下文须保持可用。
 
-按需调用 `await reader.WaitClosedAsync(waiter)`。取消 `waiter` 只停止这次等待。`FinishAsync()` 处理自有令牌引发的预期取消，将其他异常保存为关闭结果，后来等待时仍会抛出。使用 `await using` 时，`DisposeAsync()` 发起关闭并等待同一个任务。
+`ResolveAsync` 以成功返回前最后一次关闭检查为交付时点。
+
+按需调用 `await reader.WaitClosedAsync(waiter)`。取消 `waiter` 只停止这次等待。`FinishAsync()` 处理自有令牌引发的预期取消。若有任务失败，保存 `WhenAll` 的全部故障异常，等待时抛出展平的 `AggregateException`。仅有其他令牌引发的取消时保留其取消语义。
+
+所有者需要观察关闭结果时应等待并处理异常。使用 `await using` 时，`DisposeAsync()` 发起关闭并等待同一个任务。
 
 ## 官方参考
 
