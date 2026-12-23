@@ -24,7 +24,7 @@ skill 委派给随包提供的 Claude agent 时，父 agent 必须等待所需�
 
 ## 代码设计指引
 
-[代码设计规则](skills/code-design-rules/SKILL.md) 说明何时用顶层函数、何时用类封装字段，以及如何由对象管理资源并决定何时接受请求。设计异步接口时，先确定[谁负责终止任务](skills/code-design-rules/SKILL.md#任务管理与并发)。
+[代码设计规则](skills/code-design-rules/SKILL.md) 说明何时用顶层函数、何时用类封装字段，以及如何由对象管理资源并决定何时接受请求。设计异步接口时，先确定[谁负责终止任务](skills/code-design-rules/SKILL.md#任务归属与结构化并发)。
 
 优先通过平台原生机制管理资源。需要从同步回调触发异步收尾时，各平台的资源读取示例展示了如何[分开发起关闭与等待完成](skills/code-design-rules/SKILL.md#发起关闭与等待完成)。按项目查阅对应的示例、状态类型、文档规范和验证实践。
 
