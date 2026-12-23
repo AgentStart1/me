@@ -11,60 +11,41 @@ description: 用户需要可浏览的 HTML 代码差异报告，或预览、分�
 
 通过外部定位的辅助工具和插件报告缓存渲染、提供差异。不能仅为分享差异就修改项目构建、CI、依赖或文档，内置辅助工具，或添加 AI 插件命令。隧道凭据和进程状态留在项目外。用户明确要求时，可以添加项目自有文档、报告产物或持久集成；正常 Git 和构建插件依赖不受影响。
 
-## 必需行为
+## 确定比较范围
 
-- 生成当前分支相对于 `main` 或用户指定基准引用的 HTML 差异报告。
-- Difftastic（`difft`）可用时，优先作为初始渲染器，同时提供 Git diff 选项。
-- Difftastic 不可用时，Git 是唯一可用的默认渲染器，明确报告缺少该可执行文件；不自动安装。
-- 不论从哪个子目录调用，Git 操作和缓存标识都以检测到的仓库根目录为准。默认缓存和所有比较查询使用该根目录。已提交版本比较不得混入工作区内容；删除的一侧必须保持为空。
-- 统计、Git 补丁和 Difftastic 输出均排除子模块变更。
-- 保留 Difftastic 的行内和并排布局切换、新旧源码上下文及变更结构片段的强调显示。
-- 将差异组装到静态报告站点。本地预览或未明确受众时使用 `--local-only`；用户要求公开分享时使用 ngrok。仅有已保存凭据不能决定公开分享。
-- 返回实际公开或本地 URL、比较引用、默认渲染器和差异统计。
-- 从已安装插件根目录定位脚本，在目标项目中通过绝对路径调用。下方相对路径快速示例用于源码检出目录。
+从目标仓库检查用户指定的基准、目标和是否包含未提交变更。基准默认 `main`。从子目录运行时，比较、统计和默认缓存标识均使用 Git 仓库根目录。
 
-## 运行时
+- 比较**工作区**时默认使用 `GIT_INCLUDE_UNCOMMITTED=true`，比较基准与当前工作区，包含已暂存和未暂存的差异，未跟踪的新文件不自动纳入。此模式忽略 `--compare-ref` 和 `GIT_COMPARE_REF`。
+- 只比较分支、PR 或提交的**已提交历史**时，显式设置 `GIT_INCLUDE_UNCOMMITTED=false`。将基准与目标解析为本地可用的 Git 引用，按 `base...compare` 生成从共同祖先到目标的差异。目标默认 `HEAD`。若用户需要的范围与三点比较不同，明确说明限制，不将三点比较当作两个端点的直接比较。
+- Git 或所需引用不可用时报告失败，不改用其他历史。统计、Git 补丁与 Difftastic 都排除子模块变更，删除侧保持为空，不用工作区同名文件填补。
 
-全部控制逻辑使用 Python 3.10+ 标准库。已有 `.sh` 是轻量启动入口，每个都有同名 `.py` 供原生直接执行。显式相对输出路径以原调用目录解析，不改变调用者工作目录。运行时不依赖 GNU 文本工具或 jq。
+## 生成与核对
 
-## 快速开始
+示例从目标仓库运行。`DIFF_PLUGIN_ROOT` 为会话内解析出的插件绝对路径。以下示例只比较已提交历史，按实际需要选择模式和引用。
 
 ```bash
-plugins/diff-sharing/scripts/generate-diff-report.sh
-plugins/diff-sharing/scripts/generate-diff-site.sh
-plugins/diff-sharing/scripts/start-ngrok.sh --local-only
+GIT_INCLUDE_UNCOMMITTED=false "${DIFF_PLUGIN_ROOT:?}/scripts/generate-diff-report.sh" \
+  --base-ref main --compare-ref HEAD &&
+"${DIFF_PLUGIN_ROOT:?}/scripts/start-ngrok.sh" --local-only
 ```
 
-## 配置
+- 生成命令已经组装并发布完整静态站点。失败时保留旧快照，不能把旧报告当成本次结果。`generate-diff-site.sh` 用于单独组装旧平面缓存或复用完整站点，无需每次重复执行。
+- 检查本次快照的 `diff/stats.json`，核对基准、比较目标、变更文件数和增删行数。历史比较不得混入工作区内容。
+- `difftastic_status` 为 `ready` 时默认使用 Difftastic，保留 Git diff 选项。缺少 `difft` 或渲染失败时默认使用 Git diff，明确说明原因，不自动安装。
+- 保留 Difftastic 的行内和并排布局切换、新旧源码上下文及变更结构片段的强调显示。
+- 返回实际可用的公开或本地 URL、比较范围、默认渲染器、差异统计和警告。
 
-- `REPORT_OUTPUT_DIR`：生成产物目录，默认 `~/.cache/diff-reports/<project-hash>`。
-- `NGROK_AUTHTOKEN`：令牌覆盖值，也支持已认证的保存配置。
-- `NGROK_PORT`：对外提供的本地端口，默认 `8080`。
-- `PYTHON_COMMAND`：所有 Shell 启动器使用的 Python 3.10+ 可执行文件，默认依次尝试可用的 `python3`、`python`。
-- `start-ngrok.sh --local-only`：仅在回环地址提供报告，不尝试隧道。
-- `GIT_BASE_REF`：差异基准引用，默认 `main`。
-- `GIT_COMPARE_REF`：`GIT_INCLUDE_UNCOMMITTED=false` 时的比较引用，默认 `HEAD`。
-- `GIT_INCLUDE_UNCOMMITTED`：是否包含未提交变更，默认 `true`。
-- `DIFFTASTIC_COMMAND`：Difftastic 可执行文件名或路径，默认 `difft`。
-- `DIFFTASTIC_WIDTH`：捕获 Difftastic 输出的宽度，默认 `160`。
-- `DIFFTASTIC_SKIP_UNCHANGED`：省略未变更文件，默认 `true`。
-- `DIFFTASTIC_PARSE_ERROR_LIMIT`：回退逐行比较前允许的解析错误数，默认 `100`。
+## 预览与公开分享
 
-## 随包资源
+- 从已安装插件根目录定位脚本，在目标项目中用绝对路径调用。预览或受众不明确时必须传 `--local-only`，只在 `127.0.0.1` 提供站点。
+- 只有用户要求公开分享时才省略 `--local-only` 并使用 ngrok。仅有已保存凭据不构成授权。公开前检查专用输出目录中的所有内容，包括旧快照。如果混有未获准分享的内容，改用干净的专用输出目录重新生成。
+- 公开隧道需要通过 `NGROK_AUTHTOKEN` 或已保存的配置提供有效凭据。ngrok 缺失、无法启动或认证失败时，确认回环服务仍可用，说明原因并返回实际本地 URL。不自动安装 ngrok，不声称支持匿名免费访问。
+- URL 使用期间保持启动器运行。停止时只清理本次启动的服务和隧道，保留已有服务。只有服务和读取者都已结束，才能清理专用报告缓存。
 
-- `scripts/generate-diff-report.sh`：生成 Git 与 Difftastic HTML 报告。
-- `scripts/generate-diff-site.sh`：组装包含差异的静态站点。
-- `scripts/start-ngrok.sh`：通过 ngrok 或本地服务提供站点。
-- `templates/diff-report.html` 与 `templates/diff-report.css`：差异页模板和样式表。
+## 运行时与配置
 
-## 失败处理
+按生成命令打印的路径核对本次快照。读取当前发布版本时，用输出目录下 `current.json` 的 `generation` 定位 `generations/<id>/`。
 
-- Git 或指定基准引用不可用时报告失败，不发布误导性比较。
-- Difftastic 不可用或无法生成结构化差异时，保留可用的 Git diff，并说明切换默认渲染器的原因。
-- ngrok 不可用或未配置时，回退到本地 HTTP 服务 URL。
-- 公开隧道需要来自环境变量或已保存配置的有效 ngrok 凭据，不声称支持匿名免费访问。本地服务绑定 `127.0.0.1`，持续到调用者停止启动器；只停止该启动器的子进程。
-- `python3` 低于 3.10 或无法运行时，使用通过版本检查的 `python`。需要明确解释器路径时遵循 `PYTHON_COMMAND`。
+所有入口使用 Python 3.10+ 标准库，无需 GNU 文本工具或 jq。每个 Bash 入口都有同名 `.py`，可直接通过 Python 调用。显式相对 `--output-dir` 和 `REPORT_OUTPUT_DIR` 均以原调用目录解析，不改变调用者工作目录。解释器、端口和缓存默认值见 [README 配置表](../../README.md#配置)。
 
-## 快照发布
-
-每次成功生成都会发布完整快照。构建失败时旧报告仍可访问，已打开页面保留原资源。启动器 URL 打开最新快照。旧代次继续保留；只有服务和读取者均结束后，才移除专用报告缓存。无效比较引用明确失败，不替换为其他历史。Difftastic 已安装但渲染失败时，页面选择可用的 Git diff。
+差异页和结构化内容使用随包的 `templates/diff-report.html`、`templates/diff-report.css` 和 `templates/difftastic-content.html`。
