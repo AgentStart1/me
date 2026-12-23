@@ -9,72 +9,40 @@ description: 将已有测试报告收集为可浏览站点、预览报告或分�
 
 ## 使用项目的独立性
 
-读取项目已有 JUnit、XML 和 HTML 输出，不让构建或测试调用本 AI 插件的收集、查看或隧道脚本。辅助工具路径、凭据、分享配置和服务状态留在项目外，默认使用报告缓存。标准测试报告或覆盖率 Gradle 插件仍是正常项目依赖。保留用户指定的输出位置；添加项目自有报告生成或持久分享集成必须在请求范围内。
+读取项目已有 JUnit XML 和 HTML 输出，不让构建或测试调用本 AI 插件的收集、查看或隧道脚本。辅助工具路径、凭据、分享配置和服务状态留在项目外，默认使用报告缓存。标准测试报告或覆盖率 Gradle 插件仍是正常项目依赖。保留用户指定的输出位置；添加项目自有报告生成或持久分享集成必须在请求范围内。
 
-## 必需行为
+## 报告发现与收集范围
 
-- 收集、站点组装和服务命令均接受 `--project-dir DIR`，默认调用目录。报告搜索和相对自定义报告目录以该项目解析，并据此确定缓存标识。
-- 搜索和复制的报告目录树排除已注册子模块，包括显式指定的根目录。
-- 从标准项目位置收集报告，例如 build/reports 和测试输出目录。
-- 将收集的产物组装成静态 HTML 报告站点。
-- 本地预览或未明确受众时使用 `--local-only`；用户要求公开分享时使用 ngrok。仅有已保存凭据不能决定公开分享。
-- 返回实际公开或本地 URL 和报告数量；未收集到报告不代表测试通过。
-- 从已安装插件根目录定位脚本，在目标项目中通过绝对路径运行；快速示例的相对路径用于源码检出目录。
+- 所有命令接受 `--project-dir DIR`，默认当前目录。以该目录解析相对输入目录和默认缓存标识。收集、站点组装和服务使用同一项目与输出目录。
+- 默认检查 Gradle 的 `build/reports`、`build/test-results` 等位置，以及 Maven 的 `target/surefire-reports` 和 `target/failsafe-reports` 等目录。用重复的 `--test-dir DIR` 增加搜索根，尤其是 Windows 盘符路径。旧式冒号分隔列表按 `--test-dirs`、`TEST_RESULT_DIRS`、`REPORT_DIRS` 的优先级选用。
+- 从每个搜索根向下查找至多四层路径，文件名计一层。发现阶段不跟随子目录符号链接。搜索和复制都排除已注册子模块，即使显式指定了子模块根目录。从 Git 仓库收集时需要 Git。旧缓存可能含子模块时使用新输出目录。
+- 收集 **HTML 报告**时，以 `index.html` 的父目录为报告根，嵌套的报告根只收集最外层。复制该目录及其资源，输出目录必须在被复制的报告之外。
+- 收集 **JUnit XML** 时按 `*-tests.xml` 和 `TEST-*.xml` 发现，重叠搜索根下的同一文件只计一次，不同路径的同名文件分别保留并链接。
 
-## 运行时
+## 收集与核对
 
-全部控制逻辑使用 Python 3.10+ 标准库。已有 `.sh` 是轻量启动入口，每个都有同名 `.py` 供原生直接执行。全流程使用相同 `--project-dir`。显式相对输出路径以原调用目录解析，不改变调用者工作目录。运行时不依赖 GNU 文本工具或 jq。
-
-## 快速开始
-
-手动执行可使用随包脚本：
+从目标项目运行，`REPORT_PLUGIN_ROOT` 为会话内解析出的插件绝对路径。
 
 ```bash
-# 收集报告
-plugins/test-report-sharing/scripts/collect-test-results.sh
-
-# 生成完整报告站点
-plugins/test-report-sharing/scripts/generate-report-site.sh
-
-# 启动本地预览
-plugins/test-report-sharing/scripts/start-ngrok.sh --local-only
+"${REPORT_PLUGIN_ROOT:?}/scripts/collect-test-results.sh" --project-dir "$PWD" &&
+"${REPORT_PLUGIN_ROOT:?}/scripts/start-ngrok.sh" --project-dir "$PWD" --local-only
 ```
 
-## 配置
+- 收集命令一次发布包含静态站点的完整快照。`generate-report-site.sh` 用于单独组装旧平面缓存或复用完整站点，无需每次重复执行。
+- 核对收集输出或本次快照的 `reports/summary.json`。分别报告 HTML 目录数和独立 XML 文件数、实际可用的公开或本地 URL 和警告。无匹配时站点会说明未收集到结果，不能据此认定测试通过。
+- 目录循环或复制失败时，不能把失败项目计入结果，也不能把保留的旧快照作为本次结果。
 
-- `--project-dir DIR`：每个命令的项目目录，默认当前目录。
-- `REPORT_OUTPUT_DIR`：生成报告目录，默认 `~/.cache/test-reports/<project-hash>`。
-- `TEST_RESULT_DIRS`：兼容旧版的冒号分隔扫描目录；`REPORT_DIRS` 仍是别名。Windows 盘符路径优先使用重复的 `--test-dir DIR`。
-- `NGROK_AUTHTOKEN`：令牌覆盖值，也支持已认证的保存配置。
-- `NGROK_PORT`：对外提供的本地端口，默认 8080。
-- `PYTHON_COMMAND`：每个命令使用的明确可用 Python 3.10+ 可执行文件；否则依次尝试 `python3`、`python`。
-- `start-ngrok.sh --local-only`：回环地址预览，不尝试公开隧道。
+## 预览与公开分享
 
-## 支持的输入格式
+- 从已安装插件根目录定位脚本，在目标项目中用绝对路径调用。预览或受众不明确时必须传 `--local-only`，只在 `127.0.0.1` 提供站点。
+- 只有用户要求公开分享时才省略 `--local-only` 并使用 ngrok。仅有已保存凭据不构成授权。公开前检查专用输出目录中的所有内容，包括旧快照。如果混有未获准分享的内容，改用干净的专用输出目录重新生成。
+- 公开隧道需要通过 `NGROK_AUTHTOKEN` 或已保存的配置提供有效凭据。ngrok 缺失、无法启动或认证失败时，确认回环服务仍可用，说明原因并返回实际本地 URL。不自动安装 ngrok，不声称支持匿名免费访问。
+- URL 使用期间保持启动器运行。停止时只清理本次启动的服务和隧道，保留已有服务。只有服务和读取者都已结束，才能清理专用报告缓存。
 
-### 报告
+## 运行时与配置
 
-- JUnit XML 报告（`*-tests.xml`、`TEST-*.xml`）。
-- HTML 测试报告（测试输出目录中的 `*.html`）。
-- Gradle、Maven 测试输出目录（`build/reports/`）。
+按生成命令打印的路径核对本次快照。读取当前发布版本时，用输出目录下 `current.json` 的 `generation` 定位 `generations/<id>/`。
 
-## 随包资源
+所有入口使用 Python 3.10+ 标准库，无需 GNU 文本工具或 jq。每个 Bash 入口都有同名 `.py`，可直接通过 Python 调用。显式相对 `--output-dir` 和 `REPORT_OUTPUT_DIR` 均以原调用目录解析，不改变调用者工作目录。解释器、端口和缓存默认值见 [README 配置表](../../README.md#配置)。
 
-- `scripts/collect-test-results.sh`：从标准位置收集报告。
-- `scripts/generate-report-site.sh`：组装静态 HTML 报告站点。
-- `scripts/start-ngrok.sh`：提供本地预览或启动公开 ngrok 隧道。
-- `templates/report-site.html`：基于占位符的报告索引模板。
-- `templates/style.css`：报告索引样式表。
-
-## 失败处理
-
-- 未找到报告时，生成说明未收集到结果的报告。
-- ngrok 未安装或未配置时，回退到本地 HTTP 服务。
-- 公开隧道需要来自环境变量或已保存配置的有效凭据，不声称支持匿名免费访问。URL 使用期间保持回环服务启动器运行，结束后只停止其子进程，保留已有报告服务。
-- 在有限扫描范围内支持嵌套 JUnit XML，对重叠报告根目录去重，为不同路径下的同名 XML 分配不同输出名。复制失败不能计入已收集数量。输出应位于被复制报告之外，避免递归收集自身。
-
-## 快照发布
-
-每次收集发布包含站点的完整替换快照。重复收集不会让当前视图重复报告；源报告删除后，下一快照不再包含它。收集失败保留旧版本。启动器 URL 打开最新快照，已打开页面保留原资源。旧代次继续保留，因此只有服务和读取者结束后，才移除专用报告缓存。
-
-链接资源在发布时复制并物化到每个快照，后续源变化不改变已打开报告。目录循环会使收集失败，复制失败保留上次发布；不保留指向源的实时链接。
+索引使用随包的 `templates/report-site.html` 与 `templates/style.css`。

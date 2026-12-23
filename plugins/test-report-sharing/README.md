@@ -6,66 +6,49 @@
 
 收集器读取已有报告，不让项目测试依赖本 AI 插件的收集、查看或隧道脚本。普通测试报告和覆盖率插件仍为有效依赖；项目自有报告或持久集成属于另行要求的变更。
 
-## 工作流程
+## 本地预览
+
+需要 Python 3.10+，无需第三方 Python 包。将下方插件目录和项目路径替换为实际绝对路径。收集成功后即可启动服务。
 
 ```bash
-plugins/test-report-sharing/scripts/collect-test-results.sh
-plugins/test-report-sharing/scripts/generate-report-site.sh
-plugins/test-report-sharing/scripts/start-ngrok.sh --local-only
-```
-
-
-Claude agent 路由可用时，`test-report-operator` 协调同一流程。
-
-已安装插件使用绝对脚本路径。每个命令接受 `--project-dir DIR`，默认当前目录，用作报告搜索、相对自定义报告目录和默认缓存的基准。收集会发现 HTML 根目录，以及各搜索根目录下最多四层目录内的嵌套 JUnit XML。重叠 HTML 根目录去重；不同路径下的同名 XML 分别保留并从站点链接。输出应位于被复制报告之外。
-
-
-`start-ngrok.sh --local-only` 在 `127.0.0.1` 提供站点。普通启动模式在 ngrok 缺失或认证失败时也保留本地服务。凭据来自已保存配置或 `NGROK_AUTHTOKEN`。URL 使用期间保持启动器运行；Ctrl+C 只停止它自己的服务和隧道。
-
-skill 在预览或未明确受众时选择仅本地模式。公开分享必须由用户要求，仅有保存的 ngrok 凭据不会选择公开模式。启动器未指定 `--local-only` 时，其普通模式仍会尝试隧道。
-
-`.sh` 是轻量兼容启动器。每个命令都有同名 `.py` 入口，例如 `python /path/to/plugin/scripts/start-ngrok.py --local-only`。收集、站点组装和服务使用相同 `--project-dir`，以共用默认缓存。
-
-默认缓存键现使用原生 Python 项目路径。升级后重新生成报告，或传入相同的显式 `--output-dir` 来复用旧缓存。
-
-```bash
-python /path/to/plugin/scripts/collect-test-results.py --project-dir /path/to/project
-python /path/to/plugin/scripts/generate-report-site.py --project-dir /path/to/project
+python /path/to/plugin/scripts/collect-test-results.py --project-dir /path/to/project &&
 python /path/to/plugin/scripts/start-ngrok.py --project-dir /path/to/project --local-only
 ```
 
-显式相对 `--output-dir` 和 `REPORT_OUTPUT_DIR` 以原调用目录解析。扫描和复制的报告目录树排除已注册子模块，包括显式指定的搜索根目录。从 Git 仓库收集时需要 Git 识别注册子模块；非 Git 项目不需要 Git。对于旧版未排除子模块时收集的报告，使用全新输出目录。
+HTML 报告以 `index.html` 所在目录为单位，单独的任意 HTML 文件不会成为入口。独立 XML 按 `TEST-*.xml` 或 `*-tests.xml` 发现。额外目录可在收集时重复传 `--test-dir DIR`。详见[报告发现与收集范围](skills/test-report-sharing/SKILL.md#报告发现与收集范围)。
+
+Claude agent 路由可用时，`test-report-operator` 协调同一流程。
+
+独立报告页面默认跟随系统浅色或深色偏好，打开期间切换系统主题也会即时更新。收集的第三方测试报告保留原始样式。
+
+## 访问范围
+
+`--local-only` 只在 `127.0.0.1` 预览。未指定此选项时，启动器会尝试 ngrok。插件仅在用户要求公开分享时使用该模式，保存凭据不会改变这一选择。ngrok 缺失或认证失败时可继续使用本地地址。使用期间保持启动器运行，Ctrl+C 只停止它自己的服务和隧道。
+
+服务以整个输出目录为根。公开前检查旧快照和其他文件，按分享范围使用独立目录。启动器根 URL 指向最新快照，已打开的页面继续使用原资源。旧快照不会自动删除，服务和读取者结束后再清理。
+
+## 快照与缓存
+
+每次收集发布包含站点的完整替换快照。重复收集不会重复计数，已删除的源报告不再进入下一快照。链接资源复制到快照，不保留实时链接。目录循环或复制失败时保留旧快照。`generate-report-site.py` 可单独组装旧平面缓存，已有完整快照时直接复用。
+
+所有命令使用相同的 `--project-dir`，默认当前目录。项目目录决定搜索范围、相对输入路径和默认缓存键，显式相对输出路径按原调用目录解析。输出必须位于被复制的报告之外。
+
+默认缓存键使用原生 Python 项目路径。升级后重新收集，或通过相同的 `--output-dir` 复用兼容的旧缓存。若旧缓存可能含子模块报告，改用全新输出目录。从 Git 仓库收集时需要 Git 识别已注册子模块，非 Git 项目不要求 Git。
 
 ## 配置
 
+兼容的同名 `.sh` 启动器需要 Bash，依次检查 `python3` 和 `python`，也可用 `PYTHON_COMMAND` 指定解释器。
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
 | `REPORT_OUTPUT_DIR` | 收集报告的输出目录 | `~/.cache/test-reports/<project-hash>` |
 | `TEST_RESULT_DIRS` | 兼容旧版的冒号分隔报告目录，`REPORT_DIRS` 为别名；Windows 盘符路径使用重复的 `--test-dir DIR` | 自动检测 HTML/JUnit 位置 |
 | `NGROK_AUTHTOKEN` | ngrok 令牌覆盖值 | 未设置时使用保存凭据 |
-| `NGROK_PORT` | 对外提供的本地端口 | `8080` |
-| `PYTHON_COMMAND` | 所有命令使用的 Python 3.10+ 可执行文件 | 先 `python3`，后 `python` |
+| `NGROK_PORT` | 回环服务端口，可用 `--port` 覆盖 | `8080` |
+| `PYTHON_COMMAND` | Shell 启动器使用的 Python 3.10+ 可执行文件 | 先 `python3`，后 `python` |
 
+## 安装与开发
 
-## 环境要求
+从 [Codex 发行仓库](https://github.com/storytellerF/me.codex) 或 [Claude 发行仓库](https://github.com/storytellerF/me.claude) 安装。维护插件时参阅[源码与打包约定](https://github.com/storytellerF/me/blob/main/DEVELOPMENT.md#可移植源码与客户端生成)。
 
-- 兼容 `.sh` 启动器需要 **Bash**；原生 Python 入口也可不依赖 Bash 运行。
-- **ngrok**：公开分享所需；否则使用本地服务 URL。
-- **Python 3.10+**：全部报告和预览命令所需，无需第三方 Python 包。
-
-## 许可证
-
-本插件属于 me 插件集合。
-
-## 插件打包
-
-`plugin.json` 是可移植元数据的权威来源。客户端清单与完整 skill 资源会生成到 `me.claude` 和 `me.codex`，请从这两个仓库安装。源 skill 使用可移植的 frontmatter。Claude 路由按 skill 目录保存在 `extensions.com.anthropic.claude.skillFrontmatter` 中，仅注入生成的 Claude skill。Codex 的 skill 文件保持源文件原样复制。
-
-## 快照发布
-
-每次收集发布包含站点的完整替换快照。重复收集不会让当前视图重复报告；源报告删除后，下一快照不再包含它。收集失败保留旧版本。启动器 URL 打开最新快照，已打开页面保留原资源。旧代次继续保留，因此只有服务和读取者结束后，才移除专用报告缓存。
-
-链接资源在发布时复制并物化到每个快照，后续源变化不改变已打开报告。目录循环会使收集失败，复制失败保留上次发布；不保留指向源的实时链接。
-
-独立报告页面默认跟随系统浅色或深色偏好，打开期间切换系统主题也会即时更新。收集的第三方测试报告保留原始样式。
+本插件属于 me 插件集合，采用 MIT 许可证。脚本、模板和回归测试见[报告分享开发](https://github.com/storytellerF/me/blob/main/docs/report-sharing.md)。
