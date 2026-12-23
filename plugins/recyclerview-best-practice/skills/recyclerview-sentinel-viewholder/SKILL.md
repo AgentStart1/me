@@ -35,7 +35,7 @@ diff: insert item 0 at adapter position 1
 
 ## 数据模型
 
-将哨兵表示为具有稳定标识的真实 UI 模型。
+本例保留 `Long.MIN_VALUE` 作为纯占位哨兵 ID，业务行 ID 必须稳定、互不重复，不能占用这个值或 `RecyclerView.NO_ID`。如果业务允许这些值，先在 UI 层进行稳定且无冲突的映射，无法保留独立标识时不要直接套用此例。
 
 ```kotlin
 sealed interface RowUiModel {
@@ -49,6 +49,10 @@ sealed interface RowUiModel {
         val id: Long,
         val title: String
     ) : RowUiModel {
+        init {
+            require(id != Sentinel.stableId && id != RecyclerView.NO_ID)
+        }
+
         override val stableId: Long = id
     }
 }
@@ -81,17 +85,18 @@ object RowDiff : DiffUtil.ItemCallback<RowUiModel>() {
 }
 ```
 
-- 普通行不得复用哨兵 ID。
-- 标识中包含行类型，让 `Sentinel` 和 `Item(Long.MIN_VALUE)` 永不冲突。
-- 启用 `setHasStableIds(true)` 时，`getItemId` 一致返回 `stableId`。
+- 差异回调比较行类型和稳定标识，保证哨兵始终与自己匹配，不与普通行匹配。
+- 启用稳定 ID 的 adapter 必须让 `getItemId(position)` 返回 `getItem(position).stableId`。行类型不参与这个返回值，仍须单独保证 ID 唯一。
 
 ## ViewHolder 结构
 
-哨兵 ViewHolder 应行为确定、不可交互，并有明确的视觉设计意图。
+纯占位哨兵的行为应确定、不可交互，并有明确的布局目的。以下常量和方法放在使用 `RowUiModel` 的 `ListAdapter` 中。
 
 ```kotlin
-private const val VIEW_TYPE_SENTINEL = 0
-private const val VIEW_TYPE_ITEM = 1
+private companion object {
+    const val VIEW_TYPE_SENTINEL = 0
+    const val VIEW_TYPE_ITEM = 1
+}
 
 override fun getItemViewType(position: Int): Int {
     return when (getItem(position)) {
@@ -101,43 +106,41 @@ override fun getItemViewType(position: Int): Int {
 }
 ```
 
-哨兵布局要求：
-
-- 使用小型间隔、页眉容器，或产品确有的顶部操作入口。
-- 多次绑定之间高度保持稳定。
-- 除非是真实页眉，否则避免点击、焦点、无障碍噪声和动态内容。
+- 纯占位行可用小型间隔，不接收点击或焦点，避免无障碍噪声和动态内容。多次绑定之间保持高度稳定。
+- 若产品已有真实页眉或顶部操作入口，可用它作为稳定首行。为它定义独立的行类型、标识、交互、焦点和无障碍语义，不能套用占位行的点击过滤。仍要验证高度和锚定行为。
 - 谨慎使用 `0dp` 高度。它可作为纯差异锚点，但若体验依赖可见性或动画，需要在目标布局中测试。
 - 哨兵使无内容时的 `itemCount` 也非零，因此 `PREVENT_WHEN_EMPTY` 不会等真实行到达才恢复状态。必要时采用显式恢复策略，或分别管理页眉和内容 adapter。
 
-## Adapter 位置辅助方法
+## Adapter 位置与业务下标
 
-adapter 位置 `0` 已是哨兵，不能将原始 adapter 位置直接作为业务位置。
+以下转换只适用于恰好一个首行哨兵且其余行全为业务条目的 adapter。使用同一列表快照的业务条目数 `businessCount`，不含哨兵。组合 adapter 时先区分全局位置与绑定 adapter 内的局部位置，不能重复扣除页眉。
 
 ```kotlin
 private const val SENTINEL_COUNT = 1
 
-fun adapterPositionToItemIndex(adapterPosition: Int): Int {
-    return adapterPosition - SENTINEL_COUNT
+fun adapterPositionToItemIndex(position: Int, businessCount: Int): Int? {
+    if (position < SENTINEL_COUNT) return null
+    return (position - SENTINEL_COUNT).takeIf { it in 0 until businessCount }
 }
 
-fun itemIndexToAdapterPosition(itemIndex: Int): Int {
-    return itemIndex + SENTINEL_COUNT
+fun itemIndexToAdapterPosition(index: Int, businessCount: Int): Int? {
+    if (index !in 0 until businessCount) return null
+    return index + SENTINEL_COUNT
 }
 ```
 
-所有滚动、选中和点击代码都应检查：
-
-- 绑定的行是 `Sentinel` 时忽略点击。
-- 调用 `scrollToPosition`、`smoothScrollToPosition` 或 `findViewHolderForAdapterPosition` 前，转换条目下标。
-- 测试同时断言原始 adapter 位置和用户可见条目下标。
+- 选中或点击时忽略 `NO_POSITION`、哨兵和越界位置。真实页眉的操作通过它自己的回调处理。
+- 调用 `scrollToPosition`、`smoothScrollToPosition` 或 `findViewHolderForAdapterPosition` 前，转换条目下标。转换结果为空时不要滚动或查找。
 
 ## Paging 说明
 
-`PagingDataAdapter` 优先使用 Paging 内置行为。只有 adapter 在分页流之外管理顶部行时，才使用哨兵。
+优先使用 Paging 内置行为。只有在分页流之外管理顶部行时才使用哨兵，用 `ConcatAdapter` 在分页 adapter 前放一个单行 adapter。
 
-可选方式：
-
-- 用 `ConcatAdapter`，在分页 adapter 前放置只有一行的哨兵或页眉 adapter。
-- 若代码库已经管理该管线，也可先映射为共享行模型类型，再使用 Paging 的 `insertHeaderItem`。仅映射条目不会添加页眉。
+若项目已经在分页管线内构造真实页眉，可先映射到共享行模型再调用 `insertHeaderItem`。仅映射条目不会添加页眉。不要给 `PagingDataAdapter` 设置稳定 ID。
 
 不要向数据库分页源注入哨兵。它属于 UI 结构，不是领域数据。
+
+## 验证
+
+- 验证纯哨兵、首末业务行、空列表、无效位置和保留 ID，分别断言 adapter 位置和用户可见条目下标。
+- 在目标布局验证前插前后的可见行和偏移、插入动画、哨兵滚出屏幕、反向布局及真实数据到达前后的状态恢复。

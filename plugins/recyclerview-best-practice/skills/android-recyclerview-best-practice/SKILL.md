@@ -9,7 +9,7 @@ description: 实现、调试、审查或重构 Android RecyclerView 列表时使
 
 使用项目自身的 adapter、状态代码及正常 AndroidX RecyclerView、Paging 依赖。不要将本 AI 插件作为构建或运行前提，不向项目复制其安装路径，也不在项目文档中要求调用其 skill。Android Gradle、编译器插件和其他必需库仍是合法项目依赖。
 
-## 核心选择
+## 选择 Adapter
 
 除非代码库已有难以兼容的成熟抽象，否则始终选择内置差异计算的 adapter。
 
@@ -19,9 +19,26 @@ description: 实现、调试、审查或重构 Android RecyclerView 列表时使
 4. 只有更新操作无法适配 `ListAdapter`、`PagingDataAdapter` 或 `AsyncListDiffer` 时，才手动使用 `DiffUtil.calculateDiff`。
 5. 避免 `notifyDataSetChanged()`。只有确属命令式、规模很小且不涉及列表的数据状态变更，才使用精确 adapter 通知；局部绑定优先使用 payload。
 
-## 差异计算规则
+- 遵循应用已有架构、包结构、命名、绑定技术和依赖版本。
+- 除非目标模块使用 Java，否则优先使用 Kotlin 示例。
+- adapter API 保持小型：通过 `submitList` 或 `submitData` 输入数据，通过回调输出事件。
+- 不要仅为改进 RecyclerView 就引入新架构框架。
+- 重构先保持行为等价，再改进差异计算、状态和生命周期安全。
 
-每个列表型 adapter 都必须有清楚的差异计算约定。
+## 行模型与稳定标识
+
+- 使用不可变 UI 模型，让相等判断有意义。
+- 提交不可变列表；传给 `submitList` 后不再修改。
+- `areItemsTheSame` 检查稳定标识，通常为数据库 ID、服务端 ID 或生成的本地 ID。
+- 除非列表确实静态，否则绝不使用 adapter 位置、对象引用或列表下标作为标识。
+- 异构行优先使用密封 UI 模型。
+- 通过稳定 ID 加行类型判断差异；不把不同类型的行视为同一条目。
+- 通过 `setHasStableIds(true)` 启用稳定 ID 时，`getItemId()` 必须与 `areItemsTheSame` 使用的标识一致。
+- 行的业务标识与 adapter 的稳定 ID 开关是两个概念。[`PagingDataAdapter`](https://developer.android.com/reference/androidx/paging/PagingDataAdapter) 不支持 `setHasStableIds`，仍须通过差异回调判断条目身份。
+
+## 差异计算与局部更新
+
+每个列表型 adapter 都必须有清楚的差异计算约定。下面的例子只有一种行类型，假定 `ItemUiModel` 的相等性包含全部渲染字段。
 
 ```kotlin
 object ItemDiff : DiffUtil.ItemCallback<ItemUiModel>() {
@@ -39,15 +56,10 @@ object ItemDiff : DiffUtil.ItemCallback<ItemUiModel>() {
 }
 ```
 
-- `areItemsTheSame` 检查稳定标识，通常为数据库 ID、服务端 ID 或生成的本地 ID。
 - `areContentsTheSame` 检查渲染内容；UI 字段有派生值时，不能只比较原始实体。
-- 使用不可变 UI 模型，让相等判断有意义。
-- 除非列表确实静态，否则绝不使用 adapter 位置、对象引用或列表下标作为标识。
-- 通过 `setHasStableIds(true)` 启用稳定 ID 时，`getItemId()` 必须与 `areItemsTheSame` 使用的标识一致。
+- `getChangePayload` 返回局部变化。[`onBindViewHolder`](https://developer.android.com/reference/androidx/recyclerview/widget/RecyclerView.Adapter) 可能收到合并的 payload，也可能收不到。绑定器必须能完整重建行状态。
 
-## Adapter 模式
-
-`ListAdapter` 示例：
+以下 `ListAdapter` 使用项目的 `ItemViewHolder`。收到无法处理的 payload 时回退到完整绑定，`bindPayload` 负责合并已知变化并更新当前绑定条目。
 
 ```kotlin
 class ItemAdapter(
@@ -70,7 +82,7 @@ class ItemAdapter(
         position: Int,
         payloads: MutableList<Any>
     ) {
-        if (payloads.isEmpty()) {
+        if (payloads.isEmpty() || payloads.any { it !is ItemPayload }) {
             onBindViewHolder(holder, position)
         } else {
             holder.bindPayload(getItem(position), payloads)
@@ -79,11 +91,34 @@ class ItemAdapter(
 }
 ```
 
-Paging 3 示例：
+## ViewHolder 绑定与回收
+
+- 每种 ViewHolder 保持小型、专一。
+- 使用传给 `bind` 的条目绑定，不依赖保存的 adapter 位置。
+- 尽可能在 `ViewHolder` 构造函数中一次注册点击监听器，点击时读取 `bindingAdapterPosition` 并检查 `NO_POSITION`，或从 `bind` 传递当前绑定条目。
+- 每次完整绑定都清除或重置临时视图状态：复选框、启用状态、透明度、进度、选中状态、图片占位，以及依赖条目标识的监听器。
+- 不让回收视图携带旧视觉状态。同一条目每次绑定都应得到相同行表现。
+- 视图重新绑定时，取消或替换异步图片或协程工作。优先使用感知生命周期的图片加载器。
+- 格式化和昂贵计算放在 `onBindViewHolder` 外；在 UI 模型中预计算或使用缓存格式化器。
+- `ViewHolder` 不持有 `Fragment`、`Activity`、`ViewModel` 或长生命周期作用域的引用。
+
+## 列表状态与生命周期
+
+- 页面状态放在 adapter 外：加载、空、内容、错误、离线和刷新。
+- 用稳定 ID 表示行状态，不用位置。
+- 选中、展开、滑动状态和待执行操作由独立于框架的 Host 管理，再映射到不可变 UI 模型。ViewModel 可将 Host 生命周期和状态适配到 Android。
+- 条目回调经 UI 适配层进入独立于框架的 Host。导航和其他副作用留在 Host 副作用通道，由视图呈现。
+- 每个视图生命周期只创建一次 adapter，通常在 `onViewCreated`。
+- 在 `onDestroyView` 清除 binding 引用。
+- 通过 `viewLifecycleOwner.repeatOnLifecycle` 收集 flow。
+
+## Paging 与分区组合
+
+在 Fragment 视图生命周期内收集 `Flow<PagingData<T>>`，将每代数据交给 `PagingDataAdapter`。
 
 ```kotlin
 viewLifecycleOwner.lifecycleScope.launch {
-    repeatOnLifecycle(Lifecycle.State.STARTED) {
+    viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
         host.items.collectLatest(adapter::submitData)
     }
 }
@@ -92,25 +127,9 @@ viewLifecycleOwner.lifecycleScope.launch {
 - 前置和后置加载的页眉、页脚、重试及分页结束 UI 使用 `LoadStateAdapter`。
 - 页面级加载、空状态和错误状态观察 `adapter.loadStateFlow`。
 - 不在 adapter 内混用 Paging 快照与手动可变列表。
+- 各区段的管理责任、加载状态或更新节奏独立时，页眉、内容、空行和页脚使用 `ConcatAdapter`。
 
-## ViewHolder 规则
-
-- 使用传给 `bind` 的条目绑定，不依赖保存的 adapter 位置。
-- 尽可能在 `ViewHolder` 构造函数中一次注册点击监听器，点击时读取 `bindingAdapterPosition` 并检查 `NO_POSITION`，或从 `bind` 传递当前绑定条目。
-- 每次完整绑定都清除或重置临时视图状态：复选框、启用状态、透明度、进度、选中状态、图片占位，以及依赖条目标识的监听器。
-- 视图重新绑定时，取消或替换异步图片或协程工作。优先使用感知生命周期的图片加载器。
-- 格式化和昂贵计算放在 `onBindViewHolder` 外；在 UI 模型中预计算或使用缓存格式化器。
-- `ViewHolder` 不持有 `Fragment`、`Activity`、`ViewModel` 或长生命周期作用域的引用。
-
-## Fragment 与生命周期
-
-- 每个视图生命周期只创建一次 adapter，通常在 `onViewCreated`。
-- 在 `onDestroyView` 清除 binding 引用。
-- 通过 `viewLifecycleOwner.repeatOnLifecycle` 收集 flow。
-- 提交不可变列表；传给 `submitList` 后不再修改。
-- 条目回调经 UI 适配层进入独立于框架的 Host。导航和其他副作用留在 Host 副作用通道，由视图呈现。
-
-## 布局与性能
+## 布局、滚动与性能
 
 - 选择合适的 `LayoutManager`：`LinearLayoutManager`、`GridLayoutManager`、`StaggeredGridLayoutManager` 或经过测试的自定义管理器。
 - 网格有加载页脚时，配置 `SpanSizeLookup`，让全宽行跨越全部列。
@@ -118,32 +137,11 @@ viewLifecycleOwner.lifecycleScope.launch {
 - 只有变化动画导致视觉异常且 payload 无法解决时，才禁用变化动画。
 - 嵌套 RecyclerView 使用共享 `RecycledViewPool`、稳定的子 adapter，以及经测量确定的预取设置。
 - 避免嵌套滚动冲突；复合页面优先用单个多视图类型 RecyclerView 或 `ConcatAdapter`。
+- 出现前插可见性、锚定或动画问题时，先[检查现有布局和差异位置](../recyclerview-sentinel-viewholder/SKILL.md#核心方法)，不要默认插入哨兵。
 
-## UI 状态
-
-- 页面状态放在 adapter 外：加载、空、内容、错误、离线和刷新。
-- 用稳定 ID 表示行状态，不用位置。
-- 选中、展开、滑动状态和待执行操作由独立于框架的 Host 管理，再映射到不可变 UI 模型。ViewModel 可将 Host 生命周期和状态适配到 Android。
-- 不让回收视图携带旧视觉状态。同一条目每次绑定都应得到相同行表现。
-
-## 多视图类型
-
-- 异构行优先使用密封 UI 模型。
-- 每种 ViewHolder 保持小型、专一。
-- 通过稳定 ID 加行类型判断差异；不把不同类型的行视为同一条目。
-- 各区段的管理责任、加载状态或更新节奏独立时，页眉、内容、空行和页脚使用 `ConcatAdapter`。
-
-## 测试指引
+## 验证
 
 - 单元测试自定义 `DiffUtil.ItemCallback` 的标识、内容相等和 payload 行为。
 - Host 列表映射与 adapter 渲染分别测试。
 - Paging 测试 `PagingData` 转换和加载状态处理。
 - 只有变更影响行布局、选中、空或错误状态、加载状态呈现时，才添加 UI 或截图测试。
-
-## 实现风格
-
-- 遵循应用已有架构、包结构、命名、绑定技术和依赖版本。
-- 除非目标模块使用 Java，否则优先使用 Kotlin 示例。
-- adapter API 保持小型：通过 `submitList` 或 `submitData` 输入数据，通过回调输出事件。
-- 不要仅为改进 RecyclerView 就引入新架构框架。
-- 重构先保持行为等价，再改进差异计算、状态和生命周期安全。

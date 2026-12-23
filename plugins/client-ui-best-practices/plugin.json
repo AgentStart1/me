@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "client-ui-best-practices",
-  "version": "0.3.6-20261221002057",
+  "version": "0.3.7-20261223222223",
   "description": "通过跨平台 Host 架构管理客户端 UI 状态、副作用、生命周期和线程约束。",
   "author": {
     "name": "Local developer"

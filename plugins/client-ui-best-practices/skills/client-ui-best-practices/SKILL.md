@@ -20,7 +20,7 @@ description: 在移动端、Web 和桌面框架中实现、测试、调试、审
 
 ## Host 约定
 
-每个功能 Host 必须：
+每个功能 Host 都必须遵循以下约定。
 
 - 管理功能状态、一次性副作用、操作和异步协调。
 - 不依赖 UI 控件、视图控制器、composable、组件等框架专用渲染类型。
@@ -29,10 +29,17 @@ description: 在移动端、Web 和桌面框架中实现、测试、调试、审
 - 将 Host 状态修改和副作用发送限制在同一协调上下文内。除非明确需要并发访问状态，否则不要添加锁或并行修改。
 - 只把阻塞或 CPU 密集的部分切换到适当的工作执行器，修改状态前先恢复 Host 协调上下文。
 - 注入会影响行为的调度器、时钟和异步依赖，让测试能够控制它们。
-- 将取消保留为控制流。串行执行器或 actor 不会让跨越挂起点的完整操作串行化；通过取消、操作串行化或请求标识，显式阻止已被取代的任务发布过时状态。
 - 提供明确的取消机制，由 Host 的所有者在生命周期结束时取消其工作。窗口关闭时，解除该窗口的订阅并取消它拥有的 Host。需要跨窗口存活的 Host 应归更长生命周期的组件所有，窗口只订阅和调用它。
 
-与平台无关的结构：
+## 刷新与取消
+
+将取消保留为控制流。串行执行器和 actor 允许任务在挂起点交错。通过取消、完整操作串行化或请求标识，防止旧任务发布已被取代的状态或副作用。
+
+- 当前请求单独取消且 Host 仍有效时，结束本次加载，保留可用内容或按业务约定恢复状态，继续传播取消。
+- 新请求已接管时，旧请求无权提交成功、失败或清除新请求的加载标志。
+- Host 生命周期结束时，停止受理新工作，取消自有任务并阻止失效更新。随调用结束的请求由调用方负责取消。
+
+下面用请求代次说明刷新流程。开始刷新、检查代次和提交都在 Host 的协调上下文中执行。
 
 ```text
 Host(dependencies, dispatchers):
@@ -46,10 +53,15 @@ Host(dependencies, dispatchers):
             generation += 1
             request = generation
             state = state.with(loading = true)
-            result = dispatchers.io.run { repository.load() }
-            ensureActive()
-            if request == generation:
-                state = reduce(state, result)
+            try:
+                result = dispatchers.io.run { repository.loadResult() }  # 普通失败返回结果，取消继续抛出
+                ensureActive()
+                if scope.active and request == generation:
+                    state = reduce(state, result).with(loading = false)
+            on cancellation:
+                if scope.active and request == generation:
+                    state = state.with(loading = false)
+                rethrow
 
     close:
         scope.cancel()
@@ -75,6 +87,7 @@ Host(dependencies, dispatchers):
 ## 验证
 
 - 在单元测试中控制依赖完成顺序，无需启动 UI 即可验证 Host 的状态转换、副作用、错误、取消、过时结果和调度。用受控的未完成请求检查加载状态，随后放行请求并检查结果。
+- 分别取消当前请求、被取代的请求和整个 Host，检查加载状态及后续发布。
 - 优先用框架原生的进程内 UI 测试驱动交互，检查事件绑定、实际渲染、生命周期和无障碍树中的角色、名称、状态及操作。迁移既有用例时保留业务断言和平台差异。
 - 仅在验证真实输入、窗口焦点、系统无障碍桥接等系统行为时保留相应的端到端测试。桌面验证优先选用满足目标条件的隔离 QEMU 客户机。
 - 验证短暂的 UI 变化时，优先在触发前订阅原生事件，按来源和顺序核对，限时等待并在结束时退订。若事件被合并，用受控请求保持中间状态，避免从最终结果推断中间画面已显示。稳定结果可等待明确条件。
