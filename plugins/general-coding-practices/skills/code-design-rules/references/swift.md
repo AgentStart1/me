@@ -2,12 +2,13 @@
 
 ## 原生机制与执行上下文
 
-- 对有明确管理者的并发任务，优先使用 `async`/`await`、`async let` 和任务组。非结构化 `Task` 需要明确的管理责任和取消机制；不要把 `Task.detached` 当作会继承生命周期或 actor 隔离的子任务。
-- 共享状态使用 actor 或已有的隔离管理者。`@MainActor` 用于与 UI 绑定的状态，不应覆盖全部计算。操作挂起期间，actor 可以处理其他任务；提交结果前重新检查请求标识。
-- 取消是协作式的。传播 `CancellationError`，适时使用 `Task.checkCancellation()`，并处理通过其他错误类型表示取消的 API。不要把管理者的取消转换为普通错误状态。
+- 对有明确管理者的并发任务，优先使用 `async`/`await`、`async let` 和任务组。
 - 协作式执行器上避免 `Thread.sleep`、信号量等待和阻塞队列桥接。使用异步 API 和 `Task.sleep`；不可避免的阻塞互操作应隔离到合适的有界执行器，不要假定 `Task` 会自动将其转移到别处执行。
 
-## 按任务归属设计异步接口
+## 任务归属与取消
+
+- 非结构化 `Task` 需要明确的管理责任和取消机制；不要把 `Task.detached` 当作会继承生命周期或 actor 隔离的子任务。
+- 取消是协作式的。传播 `CancellationError`，适时使用 `Task.checkCancellation()`，并处理通过其他错误类型表示取消的 API。不要把管理者的取消转换为普通错误状态。
 
 只服务于当前请求时，用 `try await source.read(key)` 让读取在调用方的任务中响应取消。多个调用方共享一次读取时，由读取器保留[非结构化任务](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0304-structured-concurrency.md#unstructured-tasks)的句柄。
 
@@ -19,7 +20,7 @@
 
 ## 不可变值与状态模型
 
-优先使用 `let`、值类型和带关联值的枚举。`let` 不会冻结可变类的实例。按隔离约定使用 `Sendable`；没有可验证的边界时，不要通过未经检查的协议遵循来压制违规提示。
+优先使用 `let`、值类型和带关联值的枚举。`let` 不会冻结可变类的实例。
 
 ```swift
 enum LoadState<Value> {
@@ -31,6 +32,11 @@ enum LoadState<Value> {
 ```
 
 使用穷尽的 `switch`。仅当缺失值合法时，成功状态才使用 `Value?`。
+
+## 并发安全
+
+- 共享状态使用 actor 或已有的隔离管理者。`@MainActor` 用于与 UI 绑定的状态，不应覆盖全部计算。操作挂起期间，actor 可以处理其他任务；提交结果前重新检查请求标识。
+- 按隔离约定使用 `Sendable`；没有可验证的边界时，不要通过未经检查的协议遵循来压制违规提示。
 
 ## 接口文档与验证
 
