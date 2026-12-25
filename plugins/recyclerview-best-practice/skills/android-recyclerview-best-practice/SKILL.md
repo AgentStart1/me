@@ -137,7 +137,8 @@ viewLifecycleOwner.lifecycleScope.launch {
 - 只有变化动画导致视觉异常且 payload 无法解决时，才禁用变化动画。
 - 嵌套 RecyclerView 使用共享 `RecycledViewPool`、稳定的子 adapter，以及经测量确定的预取设置。
 - 避免嵌套滚动冲突；复合页面优先用单个多视图类型 RecyclerView 或 `ConcatAdapter`。
-- 出现前插可见性、锚定或动画问题时，先[检查现有布局和差异位置](../recyclerview-sentinel-viewholder/SKILL.md#核心方法)，不要默认插入哨兵。
+- 前插后新行不可见、滚动锚点跳动或插入动画异常时，先核对差异计算得到的插入位置。按稳定标识跟踪同一可见条目，比较插入前后的偏移，并检查 `LayoutManager` 的布局方向、滚动位置和条目高度。
+- 不要默认插入哨兵。只有在目标布局中验证稳定首行能解决已复现的问题时，才添加哨兵。仅把插入下标从 0 变为 1，不能保证新行可见。
 
 ## 验证
 
