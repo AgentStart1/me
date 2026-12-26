@@ -57,14 +57,28 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.command('release', token)
         self.assert_released(token)
 
-    def test_wrong_owner_cannot_release_and_owner_can_renew(self):
+    def test_wrong_owner_cannot_renew_or_release(self):
         self.command('acquire')
+        before = self.read('device/test.lock.d/lock.json')
         self.write('wrong.token', 'wrong-owner')
-        self.assertNotEqual(self.command('release', 'wrong.token', status=None).returncode, 0)
-        self.assertIn(self.read('owner.token').strip(), self.read('device/test.lock.d/lock.json'))
-        self.command('renew')
+        for action in ('renew', 'release'):
+            with self.subTest(action=action):
+                result = self.command(action, 'wrong.token', status=1)
+                self.assertIn('owner token does not match', result.stderr)
+                self.assertNotIn('wrong-owner', result.stderr)
+                self.assertEqual(self.read('device/test.lock.d/lock.json'), before)
+                self.assert_missing('device/test.lock.d.guard')
         self.command('release')
         self.assert_released()
+
+    def test_failed_expired_lease_replacement_is_not_a_timeout(self):
+        self.write('device/test.lock.d/lock.json', json.dumps(RECORD))
+        result = self.command('acquire', env={'FAIL_REMOTE_RM': '1'}, status=2)
+        self.assertIn('Failed to replace expired lease', result.stderr)
+        self.assertNotIn('Timed out', result.stderr)
+        self.assertEqual(json.loads(self.read('device/test.lock.d/lock.json')), RECORD)
+        self.assert_missing('owner.token')
+        self.assert_missing('device/test.lock.d.guard')
 
     def test_failed_publication_removes_lease_and_guard(self):
         self.assertNotEqual(self.command('acquire', env={'FAIL_PUSH': '1'}, status=None).returncode, 0)
@@ -72,9 +86,61 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
 
     def test_existing_guard_is_preserved(self):
         (self.root / 'device/test.lock.d.guard').mkdir()
-        self.assertNotEqual(self.command('acquire', status=None).returncode, 0)
+        result = self.command('acquire', status=1)
+        self.assertIn('Timed out waiting for Android device lock', result.stderr)
+        self.assertIn('Mutation guard exists', result.stderr)
         self.assertTrue((self.root / 'device/test.lock.d.guard').is_dir())
         self.assertFalse(self.lease.exists())
+
+    def test_failed_acquire_guard_cleanup_keeps_published_lease_recoverable(self):
+        result = self.command('acquire', env={'FAIL_GUARD_RMDIR': '1'}, status=2)
+        self.assertNotIn('Acquired Android device lock', result.stderr)
+        self.assertIn('Failed to remove mutation guard', result.stderr)
+        self.assertTrue((self.root / 'device/test.lock.d.guard').is_dir())
+        record = json.loads(self.read('device/test.lock.d/lock.json'))
+        self.assertEqual(record['owner_token'], self.read('owner.token').strip())
+
+    def test_active_lease_timeout_hides_owner(self):
+        self.command('acquire')
+        token = self.read('owner.token').strip()
+        result = self.command('acquire', 'other.token', status=1)
+        self.assertIn('Timed out waiting for Android device lock', result.stderr)
+        self.assertIn('Active lease', result.stderr)
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assert_missing('other.token')
+        self.command('release')
+
+    def test_missing_metadata_is_not_an_expired_lease(self):
+        self.lease.mkdir()
+        result = self.command('acquire', status=1)
+        self.assertIn('Lease metadata is missing', result.stderr)
+        self.assertTrue(self.lease.is_dir())
+        self.assert_missing('device/test.lock.d/lock.json')
+
+    def test_unavailable_device_is_not_guard_contention(self):
+        for failure in ('FAIL_GET_STATE', 'FAIL_MKDIR'):
+            with self.subTest(failure=failure):
+                result = self.command('acquire', env={failure: '1'}, status=1)
+                self.assertIn('ADB', result.stderr)
+                self.assertNotIn('Mutation guard exists', result.stderr)
+                self.assert_released()
+
+    def test_failed_read_preserves_expired_lease(self):
+        self.write('device/test.lock.d/lock.json', json.dumps(RECORD))
+        result = self.command('acquire', env={'FAIL_CAT': '1'}, status=1)
+        self.assertIn('ADB failed to read lease metadata', result.stderr)
+        self.assertNotIn(RECORD['owner_token'], result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.read('device/test.lock.d/lock.json')), RECORD)
+
+    def test_failed_probe_cannot_confirm_release(self):
+        self.command('acquire')
+        before = self.read('owner.token')
+        result = self.command('release', env={'FAIL_PROBE': '1'}, status=1)
+        self.assertIn('ADB failed to check', result.stderr)
+        self.assertNotIn('Released Android device lock', result.stderr)
+        self.assertEqual(self.read('owner.token'), before)
+        self.assertIn(before.strip(), self.read('device/test.lock.d/lock.json'))
+        self.assert_missing('device/test.lock.d.guard')
 
     def test_invalid_metadata_is_preserved_without_disclosure(self):
         records = {
@@ -87,8 +153,8 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         for name, content in records.items():
             with self.subTest(kind=name):
                 self.write('device/test.lock.d/lock.json', content)
-                result = self.command('acquire', status=None)
-                self.assertNotEqual(result.returncode, 0)
+                result = self.command('acquire', status=1)
+                self.assertIn('Lease metadata is invalid', result.stderr)
                 self.assertEqual(self.read('device/test.lock.d/lock.json'), content)
                 self.assertNotIn('must-stay-private', result.stdout + result.stderr)
                 self.assertNotIn(RECORD['owner_token'], result.stdout + result.stderr)
@@ -107,6 +173,7 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.command('acquire')
         before = self.read('owner.token')
         result = self.command('release', env={'FAIL_REMOTE_RM': '1'}, status=1)
+        self.assertIn('Failed to delete Android device lock', result.stderr)
         self.assertTrue(before.strip())
         self.assertEqual(self.read('owner.token'), before)
         self.assertIn(before.strip(), self.read('device/test.lock.d/lock.json'))
@@ -114,6 +181,37 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.assertNotIn('Released Android device lock', result.stdout + result.stderr)
         self.command('release')
         self.assert_released()
+
+    def test_failed_release_guard_cleanup_preserves_token_without_reporting_success(self):
+        self.command('acquire')
+        before = self.read('owner.token')
+        result = self.command('release', env={'FAIL_GUARD_RMDIR': '1'}, status=2)
+        self.assertNotIn('Released Android device lock', result.stdout + result.stderr)
+        self.assertIn('Failed to remove mutation guard', result.stderr)
+        self.assertNotIn(before.strip(), result.stdout + result.stderr)
+        self.assertFalse(self.lease.exists())
+        self.assertTrue((self.root / 'device/test.lock.d.guard').is_dir())
+        self.assertEqual(self.read('owner.token'), before)
+
+    def test_failed_renew_guard_cleanup_does_not_report_success(self):
+        self.command('acquire')
+        result = self.command('renew', extra='--max-timeout-seconds 123',
+                              env={'FAIL_GUARD_RMDIR': '1'}, status=2)
+        self.assertNotIn('Renewed Android device lock', result.stdout + result.stderr)
+        self.assertIn('Failed to remove mutation guard', result.stderr)
+        record = json.loads(self.read('device/test.lock.d/lock.json'))
+        self.assertEqual(record['max_timeout_seconds'], 123)
+        self.assertEqual(record['owner_token'], self.read('owner.token').strip())
+
+    def test_repeated_release_does_not_remove_an_unverified_token(self):
+        self.command('acquire')
+        self.command('release')
+        self.assert_released()
+        self.write('other.token', 'another-lease')
+        result = self.command('release', 'other.token')
+        self.assertIn('No Android device lock exists', result.stderr)
+        self.assertEqual(self.read('other.token'), 'another-lease')
+        self.assert_missing('device/test.lock.d.guard')
 
 
 if __name__ == '__main__':

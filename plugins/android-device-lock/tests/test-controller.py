@@ -4,6 +4,7 @@ import importlib.util
 import io
 from pathlib import Path
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,62 @@ class ControllerTests(unittest.TestCase):
                 with self.assertRaises(module.LeaseError):
                     controller.acquire()
             self.assertTrue(controller.token_file.read_text().strip())
+
+    def test_success_follows_guard_cleanup(self):
+        for operation, message in (("renew", "Renewed"), ("release", "Released")):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as directory:
+                controller = self.controller(directory)
+                controller.token_file.write_text("fixture", encoding="utf-8")
+                output = io.StringIO()
+                at_cleanup = []
+
+                def adb(*args, capture=False):
+                    if args[0] == "shell" and args[1].startswith("rmdir "):
+                        at_cleanup.append((output.getvalue(), controller.token_file.exists()))
+                    return subprocess.CompletedProcess(args, 0, "present\n")
+
+                with patch.object(controller, "adb", side_effect=adb), patch.object(sys, "stderr", output), \
+                        patch.object(controller, "read", return_value={"owner_token": "fixture"}), \
+                        patch.object(controller, "publish"):
+                    getattr(controller, operation)()
+                self.assertEqual(at_cleanup, [("", True)])
+                self.assertEqual(output.getvalue().strip(), f"{message} Android device lock")
+                self.assertEqual(controller.token_file.exists(), operation == "renew")
+
+    def test_local_cleanup_failure_does_not_report_release_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            with patch.object(controller, "adb", return_value=subprocess.CompletedProcess([], 0, "present\n")), \
+                    patch.object(controller, "owned_record"), patch.object(Path, "unlink", side_effect=PermissionError), \
+                    patch.object(sys, "stderr", io.StringIO()) as output:
+                with self.assertRaisesRegex(module.LeaseError, "Failed to remove local owner token file"):
+                    controller.release()
+                self.assertNotIn("Released Android device lock", output.getvalue())
+
+    def test_timeout_reports_last_reason_when_contention_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            controller.args.wait_timeout_seconds = 1
+            errors = [module.LeaseError("Mutation guard exists"), module.LeaseError("Active lease")]
+            with patch.object(controller, "connected"), patch.object(controller, "guard", side_effect=errors), \
+                    patch.object(module.time, "monotonic", side_effect=[0, 0, 1]), \
+                    patch.object(module.time, "sleep"), patch.object(sys, "stderr", io.StringIO()) as output:
+                with self.assertRaisesRegex(module.LeaseError, "Timed out.*Last reason: Active lease"):
+                    controller.acquire()
+                self.assertIn("Mutation guard exists", output.getvalue())
+
+    def test_cancelled_publication_rolls_back_before_releasing_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            with patch.object(controller, "connected"), \
+                    patch.object(controller, "shell", return_value=subprocess.CompletedProcess([], 0)) as shell, \
+                    patch.object(controller, "publish", side_effect=module.Cancelled(signal.SIGINT)):
+                with self.assertRaises(module.Cancelled) as error:
+                    controller.acquire()
+                self.assertEqual(error.exception.status, 128 + signal.SIGINT)
+                self.assertFalse(controller.token_file.exists())
+                self.assertEqual([call.args[0] for call in shell.call_args_list[-2:]],
+                                 ["rm -rf " + controller.path, "rmdir " + controller.path + ".guard"])
 
     def test_python_shebang_preserves_arguments(self):
         with tempfile.TemporaryDirectory(prefix="lease script ") as directory:

@@ -69,9 +69,12 @@ class Controller:
         self.adb_args = ["adb"] + (["-s", args.serial] if args.serial else [])
 
     def adb(self, *args, capture=False):
-        return subprocess.run(host_command(self.adb_args + list(args)), env={**os.environ, "MSYS_NO_PATHCONV": "1"},
-                              stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+        try:
+            return subprocess.run(host_command(self.adb_args + list(args)), env={**os.environ, "MSYS_NO_PATHCONV": "1"},
+                                  stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+        except OSError as error:
+            raise LeaseError(f"Failed to start ADB {args[0]}", 2) from error
 
     def shell(self, command, capture=False):
         return self.adb("shell", command, capture=capture)
@@ -80,28 +83,41 @@ class Controller:
         if self.adb("get-state").returncode:
             raise LeaseError("ADB device is unavailable")
 
+    def exists(self, path, label):
+        # A nonzero adb exit alone cannot distinguish a missing path from a disconnect.
+        result = self.shell(f"if [ -e {shlex.quote(path)} ]; then echo present; else echo absent; fi",
+                            capture=True)
+        state = result.stdout.strip()
+        if result.returncode or state not in ("present", "absent"):
+            raise LeaseError(f"ADB failed to check {label}")
+        return state == "present"
+
     def read(self):
+        result = self.shell("cat " + shlex.quote(self.record_path) + " 2>/dev/null", capture=True)
+        if result.returncode:
+            if not self.exists(self.record_path, "lease metadata"):
+                raise LeaseError("Lease metadata is missing")
+            raise LeaseError("ADB failed to read lease metadata")
         try:
-            result = self.shell("cat " + shlex.quote(self.record_path) + " 2>/dev/null", capture=True)
-            if result.returncode:
-                return None
             return metadata.decode(result.stdout)
-        except (ValueError, TypeError):
-            return None
+        except (ValueError, TypeError) as error:
+            raise LeaseError("Lease metadata is invalid") from error
 
     def remove(self):
         return self.shell("rm -rf " + shlex.quote(self.path)).returncode == 0
 
     @contextmanager
     def guard(self):
-        guard = shlex.quote(self.path + ".guard")
-        if self.shell("mkdir " + guard).returncode:
-            raise LeaseError("Mutation guard busy; inspect ownership before retrying")
+        guard = self.path + ".guard"
+        if self.shell("mkdir " + shlex.quote(guard)).returncode:
+            if self.exists(guard, "mutation guard"):
+                raise LeaseError("Mutation guard exists")
+            raise LeaseError("ADB failed to create mutation guard. Guard absent on recheck")
         try:
             yield
         finally:
-            if self.shell("rmdir " + guard).returncode:
-                raise LeaseError("Failed to remove mutation guard; inspect before recovery", 2)
+            if self.shell("rmdir " + shlex.quote(guard)).returncode:
+                raise LeaseError("Failed to remove mutation guard via ADB. Inspect before recovery", 2)
 
     def publish(self, record):
         metadata.validate(record)
@@ -121,13 +137,16 @@ class Controller:
         requested = utc_now()
         token = uuid.uuid4().hex
         deadline = time.monotonic() + self.args.wait_timeout_seconds
+        last_reason = None
         while True:
             try:
                 with self.guard():
                     if self.shell("mkdir " + shlex.quote(self.path)).returncode:
+                        if not self.exists(self.path, "lease directory"):
+                            raise LeaseError("ADB failed to create lease directory")
                         record = self.read()
-                        if record is None or record["expires_at_epoch"] > int(time.time()):
-                            raise LeaseError("Lease held or metadata unreadable")
+                        if record["expires_at_epoch"] > int(time.time()):
+                            raise LeaseError("Active lease")
                         if not self.remove() or self.shell("mkdir " + shlex.quote(self.path)).returncode:
                             raise LeaseError("Failed to replace expired lease", 2)
                     try:
@@ -149,37 +168,54 @@ class Controller:
             except LeaseError as error:
                 if error.status != 1:
                     raise
-                if time.monotonic() >= deadline:
-                    raise LeaseError("Timed out waiting for Android device lock; inspect lease and mutation guard state") from error
-                print("Waiting for Android device lock", file=sys.stderr)
-                time.sleep(self.args.poll_seconds)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LeaseError(f"Timed out waiting for Android device lock. Last reason: {error}") from error
+                if str(error) != last_reason:
+                    last_reason = str(error)
+                    print(f"Waiting for Android device lock. Reason: {last_reason}", file=sys.stderr)
+                time.sleep(min(self.args.poll_seconds, remaining))
 
-    def mutate(self, renew=False):
+    def owned_record(self):
+        try:
+            expected = self.token_file.read_text(encoding="utf-8").rstrip("\r\n")
+        except (OSError, UnicodeError) as error:
+            raise LeaseError("Cannot read local owner token file", 2) from error
+        record = self.read()
+        if record["owner_token"] != expected:
+            raise LeaseError("Refusing mutation: owner token does not match")
+        return record
+
+    def renew(self):
+        self.connected()
         with self.guard():
-            self.connected()
-            exists = self.shell("[ -e " + shlex.quote(self.path) + " ]").returncode == 0
-            if not exists:
-                if renew:
-                    raise LeaseError("No Android device lock exists")
-                return
-            try:
-                expected = self.token_file.read_text(encoding="utf-8").replace("\r", "").replace("\n", "")
-            except OSError as error:
-                raise LeaseError("Operation requires --token-file containing the owner token", 2) from error
-            record = self.read()
-            if record is None or record["owner_token"] != expected:
-                raise LeaseError("Refusing mutation: owner token does not match")
-            if renew:
-                record.update(max_timeout_seconds=self.args.max_timeout_seconds,
-                              expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
-                              adb_serial=self.args.serial, lock_path=self.path)
-                self.publish(record)
-                print("Renewed Android device lock", file=sys.stderr)
-            else:
+            if not self.exists(self.path, "lease directory"):
+                raise LeaseError("No Android device lock exists")
+            record = self.owned_record()
+            record.update(max_timeout_seconds=self.args.max_timeout_seconds,
+                          expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
+                          adb_serial=self.args.serial, lock_path=self.path)
+            self.publish(record)
+        print("Renewed Android device lock", file=sys.stderr)
+
+    def release(self):
+        self.connected()
+        with self.guard():
+            exists = self.exists(self.path, "lease directory")
+            if exists:
+                self.owned_record()
                 if not self.remove():
                     raise LeaseError("Failed to delete Android device lock; owner token retained for recovery")
-                self.token_file.unlink(missing_ok=True)
-                print("Released Android device lock", file=sys.stderr)
+
+        # Only discard a verified token after both remote deletions have succeeded.
+        if not exists:
+            print("No Android device lock exists. Local token file left unchanged.", file=sys.stderr)
+            return
+        try:
+            self.token_file.unlink(missing_ok=True)
+        except OSError as error:
+            raise LeaseError("Lease and guard removed. Failed to remove local owner token file", 2) from error
+        print("Released Android device lock", file=sys.stderr)
 
 
 def cancellation_signals():
@@ -211,8 +247,10 @@ def main():
     try:
         if args.mode == "acquire":
             controller.acquire()
+        elif args.mode == "renew":
+            controller.renew()
         else:
-            controller.mutate(renew=args.mode == "renew")
+            controller.release()
         return 0
     except Cancelled as error:
         return error.status
