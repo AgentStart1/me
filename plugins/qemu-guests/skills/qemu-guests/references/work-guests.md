@@ -4,20 +4,40 @@
 
 ## 优先复用
 
-1. 从私有配置解析实际 `state_dir`，与注册信息核对。用 `scripts/guest-vm.py status <profile>` 查看实时状态、专用标记和测试租约，再核对磁盘、`installation.json`、`installed.json`、运行需求和实际进程。状态目录相同的改名配置仍指向同一台客户机。缺少验收回执时先调查未完成安装，不能当作空闲成品。
+1. 从私有配置解析实际 `state_dir`，与注册信息核对。用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" status <profile>` 查看实时状态、专用标记和测试租约，再核对磁盘、`installation.json`、`installed.json`、运行需求和实际进程。状态目录相同的改名配置仍指向同一台客户机。缺少验收回执时先调查未完成安装，不能当作空闲成品。
 2. 检查 `dedicated.json`、`running.json`、`session.lock`、`test-environment.lock`、待处理停止请求以及磁盘和端口占用。专用标记由操作者放在私有状态目录，格式为 `{"scope":"example"}`，仅允许已有匹配的 `QEMU_GUEST_SCOPE` 使用。不要从标记推导授权、自行设置作用域或删除标记。没有专用标记的匹配环境默认共享。
 3. 已停机、兼容且无占用时用 `run` 启动。`session.lock` 保护安装与启动。通过验收后命令自动返回，QEMU 独立运行。即使没有启动锁，也要核验 `running.json` 和实际进程。借用已就绪的共享客户机时先排除其他任务及人工占用。测试入口取得独占的 `test-environment.lock` 后再核实本轮 QEMU 身份、私有控制通道及 SSH 监听器。测试结束后保留原有虚拟机。
-4. 区分磁盘兼容性和本次测试需求。核对 OS、x86_64 架构、介质摘要、图形后端及既有初始化。Appium 桌面尺寸、随包运行时、依赖清单或客户机初始化脚本不兼容时说明差异，另选环境。测试参数、宿主准备、单次命令的环境变量、独立 Xvfb 尺寸和可补齐的运行包无需重装。按[测试执行](test-execution.md)复验实际能力，不改旧回执。
+4. 区分磁盘兼容性和本次测试需求。核对 OS、x86_64 架构、介质摘要、图形后端及既有初始化。Appium 桌面尺寸、随包运行时、依赖清单或客户机初始化脚本不兼容时说明差异，另选环境。测试参数、宿主准备、单次命令的环境变量、独立 Xvfb 尺寸和可补齐的运行包无需重装。按[初始化兼容性](initialization.md#初始化兼容性)核对原始记录，按[测试执行](test-execution.md)复验实际能力，不改旧回执。
 
 5. 磁盘相容后还要检查运行实例。借用时核实本次启动的运行时和显式加速器，运行中的 vCPU 与内存应满足配置的最低要求。更大的实例可复用。配置中的 `memory` 单位是 MiB。新启动的实例记录实际启动参数，旧记录不能证明显式加速器。不能验证时选用其他合格实例，或在获准的停机后用目标配置重新启动。
 6. 记录 `run` 或 `install` 验收成功时最后一行 JSON 的 `launch`。自动清理只用 `stop <profile> --if-launch <原标识> --wait`，不能从后续 `status` 补领标识。手动明确要求停止当前实例才可省略 `--if-launch`。已有会话继续保留。
 
 ## 两层磁盘
 
-- 优先借用兼容的空闲工作机。需要独立工作机时，从已审核的兼容模板克隆，没有模板则全新安装。沿用[测试授权范围](../SKILL.md#测试授权范围)。命令与实例初始化脚本契约见[磁盘分层与克隆](../../../README.md#磁盘分层与克隆)。
-- 新机验收并停机后，首次 `run` 自动固定私有只读底盘，后续写入独立的 `disk.qcow2`。首次分层中断时保留原目录，核实已停机且无占用后以相同配置重试 `run`。旧单盘继续原样使用。禁止手工接链、向底盘提交差异或替换其他机器的增量盘。
-- 私有底盘可能包含本机身份及历史数据，禁止直接克隆。仅使用已获准共享、不含原机身份和用户数据的现成模板。
-- 使用 `clone` 时提供独立的配置、名称、状态目录、接入与控制端口、必要的每机固件变量及身份初始化。不得继承原机主机密钥、测试租约、用户数据、凭据或验收状态。克隆后再用 `run` 验收。按任务实际需要检查并补齐运行依赖。
+有合适的空闲实例时优先借用。需要独立工作机时，先考虑已审核的兼容模板，否则全新安装。遵循[测试授权范围](../SKILL.md#测试授权范围)。以下分层只适用于工作机系统盘，Alpine 后端磁盘、安装介质和每台机器的固件变量另行管理。
+
+**新安装的私有底盘**
+
+新机先在独立系统盘完成安装和验收。正常关机后的首次 `run` 将该盘固定为状态目录 `bases` 下的只读底盘，并为本机建立持久可写的 `disk.qcow2`。这一步要求文件系统支持硬链接。后续写入只进入增量盘，停机后仍保留。私有底盘可能含有本机身份和用户数据，不能用作克隆模板。旧版单盘继续按原布局运行。
+
+如果首次冷启动在建立增量盘时中断，保留原目录、磁盘和记录，确认实例已停机且无占用后，用相同配置重试 `run`。冷启动检查文件身份、容量、修改时间、只读属性和父子链。备份和恢复时保留完整依赖关系。不要移动底盘、向底盘提交变更或把增量盘作为新底盘。
+
+**从现成模板克隆**
+
+`--template` 指向含 `template.json` 和只读 `base.qcow2` 的版本目录。只使用已核验来源、无历史身份和敏感数据的模板。克隆前会核对底盘摘要、磁盘容量、系统、安装介质、测试账户和运行时。目标配置须使用新名称、全新状态目录、独立端口和受管 SSH 访问密钥。克隆保留模板的桌面及 Appium 安装模式。不得继承原机主机密钥、测试租约、用户数据、凭据或验收状态。按任务补齐运行依赖。
+
+以下为 Ubuntu 克隆示例。
+
+```bash
+python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" clone /private/new.json --template /private/bases/0123456789abcdef0123456789abcdef
+python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" run /private/new.json
+```
+
+把示例路径换成实际的配置文件和模板目录。每个克隆独立保存工作盘、初始化记录和注册信息。首次验收前保持创建时的名称和端口。克隆中断时检查目标目录。目录完整但尚未注册的实例可用 `run` 重新检查冲突并完成注册。保留未完成的 `.clone-*` 目录供私下诊断。
+
+Ubuntu 使用独立的 NoCloud 介质，首次验收核对介质摘要和客户机实例标识，不能用自定义验收替代。Windows、macOS 等其他平台还须提供 `--specialize`，为增量盘准备独立身份、访问配置和必要的固件变量。仅使用操作者明确选择并审查过的宿主 Python 脚本。脚本依次接收 OS、增量盘和实例 JSON 路径。输入含 `instance-id`、`local-hostname` 和 `user`（`name`、`ssh_authorized_keys`）。脚本须正常退出，向标准输出写入如 `{"version":1,"os":"windows","instance-id":"<对应标识>"}` 的回执，日志写入标准错误。
+
+新装、续装和分层启动都检查独立、可写且持久的系统盘。`if=none` 须用 `-device` 绑定系统盘，禁止使用 `-set` 事后覆盖。其他介质使用只读模式，保留示例中 OpenCore 的临时写层。附加固件可写变量使用 `{state}/vars.fd`，`-readconfig` 仅用于不覆盖运行资源和磁盘的硬件配置。
 
 ## 持锁进程退出后
 
@@ -32,34 +52,59 @@
 
 ## 安装与连接
 
-使用 `scripts/guest-vm.py <action> <guest.json>`，可选 `install`、`run`、`stop`、`status`、`plan`、`recover`、`clone`。客户机 JSON 配置与 Alpine `.profile` 不同。多个工作虚拟机可以同时运行，各自使用独立状态目录、磁盘、租约及宿主机 SSH 端口。不在工作客户机安装 Docker 代理或后端凭据；宿主机 Docker、Testcontainers 保持独立。
+使用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" <action> <guest.json>`，支持 `plan`、`install`、`clone`、`run`、`status`、`stop` 和 `recover`。按[安装与连接](installation.md)选择介质、准备 SSH 和配置图形。使用自定义安装器时遵循[无人值守适配器契约](installation.md#自定义无人值守适配器)。
 
-Ubuntu 使用经过验证的 cloud-init 镜像。Windows 使用适合兼容介质的 BIOS/MBR amd64 无人值守应答文件。介质、运行时归档及准确配置字段见[安装说明](../../../README.md#安装与运行)；不支持的安装器使用[自定义适配器](../../../README.md#自定义无人值守适配器)。Intel macOS 在规划或安装前先阅读 [macOS 准备](macos.md)。
+新建 Ubuntu（含 VirGL）、Windows、Intel macOS 及自定义客户机均可省略整个 `appium` 对象。按[桌面初始化](initialization.md#自动桌面运行时初始化)独立准备会话、分辨率和运行包。VirGL 安装仍须提供 `--requirements`。Windows 自定义分辨率需要宿主构建的显示程序集。macOS 使用与所选模式匹配的私有安装包。自定义适配器提供自己的种子和验收。已有 Appium 客户机保留原配置，也可以运行原生测试。
 
-新建 Ubuntu（含 VirGL）、Windows、Intel macOS 及自定义客户机均可省略整个 `appium` 对象。按[桌面初始化](../../../README.md#自动桌面运行时初始化)独立准备会话、分辨率和运行包。VirGL 安装仍须提供 `--requirements`。Windows 自定义分辨率需要宿主构建的显示程序集。macOS 使用与所选模式匹配的私有安装包。自定义适配器提供自己的种子和验收。已有 Appium 客户机保留原配置，也可以运行原生测试。
-
-需要 Appium 时，在与目标操作系统和 CPU 架构匹配的指定准备环境中，通过 `scripts/build-appium-runtime.py` 准备 Appium。显式固定项目所需驱动版本（Windows 桌面示例：`--driver appium-desktop-driver@2.8.0`）。在配置 `appium` 对象中提供归档、校验和和唯一宿主机端口。通过 `scripts/connect-appium.py` 连接，首次核对 SSH 主机密钥指纹。Windows 使用持久自动登录测试账户及交互登录任务，让应用只在客户机桌面打开。应用产物暂存和后端连通性由项目自身测试工具安排。不得将项目路径、应用包、测试命令、凭据或特定项目 SDK 固化到本插件中。
-
-所有新启动的工作客户机通过本机私有 Unix 域套接字管理。准备时通过 JSON `graphical` 布尔值选择桌面组件（Ubuntu XFCE/LightDM，或 Windows Server Desktop Experience，相对于 Core）。图形客户机设置不同且仅监听回环的 `qmp_port`，供面板只读捕获。无显示的 macOS 也需要独立的回环 QMP 端口 执行 Recovery 自动化。捕获支持缺失时先调查，不要仅为填充面板就修改运行中客户机。
-
-安装 Appium 前验证运行时平台和 x64 架构。不根据宿主机系统推断，也不接受缺失元数据。旧版钩子记录无法证明脚本一致时，使用独立状态目录。具体边界见[初始化兼容性](../../../README.md#初始化兼容性)。
+安装 Appium 前验证运行时平台和 x64 架构。不根据宿主机系统推断，也不接受缺失元数据。旧版钩子记录无法证明脚本一致时，使用独立状态目录。具体边界见[初始化兼容性](initialization.md#初始化兼容性)。
 
 ## Windows 受管运行时
 
-Windows 11 x64 上默认使用四个 vCPU 和 `qemu_runtime: "whpx-reset"`。`install`、`run` 构建或验证受管 QEMU 11.1.2 运行时，包括私有 DLL 和固件；只编译 WHPX。使用 Python 3.12+ 和 MSYS2 UCRT64（非标准宿主机位置通过 `QEMU_MSYS2_ROOT` 指定）。可提前用 `scripts/whpx_runtime.py` 准备。`plan`、`status`、`stop` 从不构建。受管运行时保留已测试的 `Westmere,-vmx,-svm` CPU 参数，不显式覆盖 `qemu`，也不配置 `install_reboots` 冷启动预算。Linux 宿主机配置必须显式选择系统运行时和 KVM。
+Windows 客户机示例在 Windows 11 x64 上默认使用四个 vCPU 和 `qemu_runtime: "whpx-reset"`。`install`、`run` 构建或验证受管 QEMU 11.1.2 运行时，包括私有 DLL 和固件；只编译 WHPX。`plan`、`status`、`stop` 从不构建。受管运行时保留已测试的 `Westmere,-vmx,-svm` CPU 参数。Linux 宿主机配置必须显式选择系统运行时和 KVM。
 
-受管运行时来源、构建恢复和验证见 DEVELOPMENT.md。随包本地分区重置补丁改编自上游提案；原版 11.1.2 在已测试宿主机上仍失败。CET/XSAVE 补丁还按所选模型及客户机 XSAVE/XSAVES 支持限制 WHPX CET 位；不得在 Westmere 重新启用宿主机 CET。除启动就绪外，也验证客户机实际标志；调查 init panic 时私下保留崩溃磁盘和 RAM。不隐式替换系统 QEMU。缓存运行时执行前检查哈希，构建配方变化使用独立缓存。
+受管构建需要 MSYS2 UCRT64 和 Python 3.12+。构建器在 `~/msys2` 或 `C:/msys64` 查找 MSYS2，其他位置通过宿主控制项 `QEMU_MSYS2_ROOT` 指定。首次构建安装必需 MSYS2 编译包，下载并验证固定版本源码，应用随包重置及 CET/XSAVE 补丁，将可执行文件、依赖 DLL 和固件打包到 `~/.cache/me/qemu-whpx/<version-recipe>/runtime`。每次构建在选择缓存前冻结模板、有序补丁和源码元数据；后续源码修改用于下一次调用，当前构建保留捕获输入。绝不覆盖系统 QEMU。创建磁盘仍需要已有 `qemu-img`。源码、日志和失败构建工作区保留在缓存供检查。构建中断后，移除 `build.lock` 前检查该锁及遗留编译器进程。
+
+可在客户机安装前提前准备运行时：
+
+```powershell
+python "$QemuPluginRoot/scripts/whpx_runtime.py"
+```
+
+普通 Windows 配置无需可执行路径或额外 DLL PATH，自动选择完整运行时，并在启动前校验所有缓存文件。显式 `qemu` 路径让已有配置继续使用系统或自定义运行时；`qemu_runtime: "system"` 可退出受管模式。不将 `whpx-reset` 与 `qemu` 覆盖或安装器冷启动预算组合。
+
+旧系统运行时可通过 `install_reboots: 4` 显式允许 Windows 安装期间最多四次冷启动。验收前 QEMU 正常退出时，启动命令使用同一磁盘、seed 和加速器再次启动，优先从磁盘引导。崩溃、停机、预算耗尽或原就绪截止时间到达会结束此流程。验收检查 bootstrap，仅在选用 Appium 时检查其就绪状态。受管运行时直接支持热重启。
+
+受管运行时来源、构建恢复和验证见[开发记录](../../../DEVELOPMENT.md#windows-运行时实验与补丁来源)。随包本地分区重置补丁改编自上游提案；原版 11.1.2 在已测试宿主机上仍失败。CET/XSAVE 补丁还按所选模型及客户机 XSAVE/XSAVES 支持限制 WHPX CET 位；不得在 Westmere 重新启用宿主机 CET。除启动就绪外，也验证客户机实际标志；调查 init panic 时私下保留崩溃磁盘和 RAM。不隐式替换系统 QEMU。缓存运行时执行前检查哈希，构建配方变化使用独立缓存。
 
 修改运行时实现或重启验证时，另读[维护与验证](implementation-maintenance.md)。运行时就绪与所请求的应用测试结果分别判断。
 
 ## Windows 上的 Ubuntu GPU
 
-Windows 11 x64 上的 Ubuntu OpenGL 使用可选受管 `virgl-whpx` 运行时和 `profiles/ubuntu-virgl-whpx.json`。阅读所属 README 的 Ubuntu GPU 章节。通过 `scripts/virgl_runtime.py` 构建固定版本公开源码；不得用缓存的私有实验二进制替代或覆盖系统 QEMU。使用项目可移植 `--requirements` 在全新状态目录安装；不通过改配置把已有软件渲染磁盘转换为 GPU 环境，也不伪造初始化回执。
+Windows 11 x64 上，`profiles/ubuntu-virgl-whpx.json` 可选择 `qemu_runtime: "virgl-whpx"` 加速 Ubuntu OpenGL。受管运行时使用随包补丁构建固定版本 QEMU 11.1.2 和 VirGLrenderer 1.3.0，验证可执行文件、固件及 DLL，保持系统 QEMU 不变。需要 Python 3.12+、MSYS2 UCRT64、WHPX，以及已登录且原生 OpenGL 驱动可用的 Windows 桌面。隐藏 SDL 仍需要该桌面；宿主注销、会话 0 和宿主开机自动启动未验证。
 
-生成的 GPU 会话继承专用 Xorg 控制台，保留隔离的 D-Bus、AT-SPI 及临时解锁的原生密钥环。要求当前启动和会话回执、硬件 VirGL、实际渲染、所选原生或 Appium 接口的输入和截图，再验证未经修改的业务验收。即使 SDL 隐藏，也要求宿主机桌面已登录；会话 0、注销和宿主机开机自启动尚未验证。受管运行时通过按需扫描输出快照支持面板 QMP 捕获；对照所选测试接口的截图验证方向、颜色和当前尺寸。CUDA、Vulkan 和视频解码未验证。源码重建、失败回归和冷启动验证见 DEVELOPMENT.md。
+将示例复制到操作者私有存储，提供已验证 Ubuntu 镜像、SSH 密钥、可选的 Appium 运行时及唯一端口。安装时必须提供项目的可移植桌面需求文件。
+
+```sh
+python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" plan /private/ubuntu-gpu.json
+python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" install /private/ubuntu-gpu.json --requirements /project/desktop-requirements.json
+```
+
+首次安装自动添加 Ubuntu 二进制 Mesa 诊断工具，通过 LightDM/XFCE 在 Xorg 启动测试会话，设置所需显示尺寸，验收硬件 VirGL 和当前桌面会话。测试 D-Bus、AT-SPI 及已解锁原生密钥环保持隔离。控制台桌面专用于这些测试，人工使用不能与活动测试竞争。普通 Ubuntu 配置保留已有 Xvfb 会话。不允许把已有软件渲染磁盘切换到该运行时，应初始化新状态目录。应用和原生依赖在宿主机或指定构建机器准备，不在工作客户机编译。
+
+此路径加速 OpenGL。CUDA、Vulkan、视频解码和任意宿主 GPU 未验证。受管运行时按需读取当前 GPU 扫描输出，生成私有图像，支持状态面板 QMP 捕获。Appium 截图继续使用应用正常驱动。就绪检查验证当前启动和会话；实际渲染、截图和业务 E2E 验收仍是独立检查。重建和验证见[开发说明](../../../DEVELOPMENT.md#ubuntu-virglwhpx-运行时)。
+
+安装验收成功后客户机已在运行。后续冷启动使用 `run`。不要伪造初始化回执。不得使用缓存的私有实验二进制或覆盖系统 QEMU。
+
+通过所选原生或 Appium 接口验证输入，并对照截图核对方向、颜色和实际尺寸。
 
 ## 实验性 Windows viogpu
 
-仅提供源码的隐藏 SDL/VirGL 实验见 DEVELOPMENT.md 的 viogpu 实验章节。在准备隔离源码和运行时目录树前，通过 `scripts/verify-viogpu-bundle.py` 验证固定版本包。不提供新受管运行时名称或无人值守客户机驱动安装。
+插件包含仅源码形式的 viogpu/VirGL 补丁包，供 Windows guest 使用原生宿主 OpenGL。带补丁 QEMU 可从创建起隐藏 SDL 显示（`-display sdl,gl=on,hidden=on`），同时保留 guest 可交互桌面用于自动化。隐藏模式与全屏不兼容。保持 `graphical: true`；这是隐藏的图形后端，不是 `-display none`。
+
+在准备隔离源码和运行时目录树前，通过 `scripts/verify-viogpu-bundle.py` 验证固定版本包。不提供新受管运行时名称或无人值守客户机驱动安装。
 
 客户机 GPU 配置、签名选择、修补二进制和回滚状态留在使用插件的项目外。不改变宿主机 Secure Boot。使用现有测试运行器管理的临时 Appium 传输；隐藏显示仍要求客户机桌面已登录。SSH 就绪、旧 DLL 的热重启或早先全套测试结果，都不等于当前 GPU 验收通过。
+
+使用单独私有 runtime/profile，并保留回滚副本。驱动签名和 guest 配置仍是操作者前提，本补丁包不修改宿主 Secure Boot。测试编译仍在宿主进行。
+
+参阅[构建、资格验证与回滚说明](../../../DEVELOPMENT.md#实验性-viogpu-源码包)。

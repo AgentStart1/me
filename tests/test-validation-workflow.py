@@ -10,7 +10,21 @@ package_config = yaml.safe_load((workflow.parent / 'validate-client-packages.yml
 assert config['name'] == 'Test plugins'
 assert package_config['name'] == 'Validate client packages'
 assert config['concurrency']['group'] != package_config['concurrency']['group']
+# A later docs-only push may skip runtime tests and cannot replace an earlier run.
+assert config['concurrency']['group'] == (
+    'test-plugins-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}'
+)
+assert config['concurrency']['cancel-in-progress'] == "${{ github.event_name == 'pull_request' }}"
 assert 'packages' not in jobs
+assert jobs['coverage']['outputs']['runtime'] == '${{ steps.changes.outputs.runtime }}'
+coverage_steps = jobs['coverage']['steps']
+selector = next(step for step in coverage_steps if step.get('id') == 'changes')
+assert selector['run'] == 'python scripts/runtime_changes.py >> "$GITHUB_OUTPUT"'
+assert any(step.get('run') == 'python tests/test-runtime-changes.py' for step in coverage_steps)
+for name, job in jobs.items():
+    if name != 'coverage':
+        assert job['needs'] == 'coverage', name
+        assert job['if'] == "needs.coverage.outputs.runtime != 'false'", name
 package_runs = '\n'.join(step.get('run', '') for job in package_config['jobs'].values()
                          for step in job['steps'])
 for client in ['codex', 'claude']:

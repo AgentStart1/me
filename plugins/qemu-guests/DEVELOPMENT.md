@@ -4,7 +4,7 @@
 
 ## Skill 指引与验证范围
 
-skill 入口负责通用的环境选择、使用项目的独立性、构建位置、归属和状态解释。参考资料分别说明工作虚拟机准备、macOS 专用流程、主机驱动测试、Alpine 后端操作与配置，以及实现维护。平台限定条件和失败约定保留在对应参考中；历史实验依据记录在本文，不在每次调用中重复。
+[操作指引](skills/qemu-guests/SKILL.md)负责环境选择、项目独立性、构建位置、授权与归属。参考资料分别说明工作虚拟机准备、macOS 专用流程、主机驱动测试、Alpine 后端操作与配置，以及实现维护。平台限定条件和失败约定保留在对应参考中；历史实验依据记录在本文，不在每次调用中重复。
 
 只修改指引时，验证可移植 frontmatter、相对链接和两套生成发行包。维护参考中列出的后端辅助测试使用夹具。`scripts/build-docker-proxy.sh` 是实际后端操作，可能安装 Go 并编译代理，不得列入纯离线验证。原生虚拟机、重启、桌面和 Testcontainers 验收仍是各自限定范围、使用隔离资源的独立测试。
 
@@ -35,7 +35,7 @@ python tests/fixtures/ubuntu-desktop/build.py /private/ubuntu-smoke.pyz
 (cd /private && python -I -B ubuntu-smoke.pyz --collect-only)
 ```
 
-按 [README 里的原生测试步骤](README.md#ubuntu-原生测试)执行。入口负责租约、校验传输、隔离工作目录、限时运行及回收日志和报告。不要在客户机执行构建器。仅 GTK 子进程使用模拟时钟。检查以下结果。
+按 [Ubuntu 原生测试步骤](skills/qemu-guests/references/test-execution.md#x11-冒烟示例)执行。入口负责租约、校验传输、隔离工作目录、限时运行及回收日志和报告。不要在客户机执行构建器。仅 GTK 子进程使用模拟时钟。检查以下结果。
 
 - 退出码 0，取回的 `smoke.xml` 一项通过且无跳过。`stdout.log` 记录同一进程内 AT-SPI 可见的复选框从 2030 年未选中，经 X11 指针点击变成选中，到 2031 年仍选中。
 - 正常关闭本轮启动的客户机，在原盘冷启动后换新输出目录复测。核对启动标识变化、包版本、APT 历史与原初始化回执。原本已满足的依赖不能重复安装。不要为制造缺包而卸载现有包。
@@ -246,7 +246,7 @@ Shift-Command-T 打开 Recovery Terminal。批量按下／释放会丢失释放�
 
 运行 tests/test-test-environment-ownership.py，覆盖无 shell 转发确认、会话交接失败回滚和诊断／删除归属边界。转发使用 `ssh -N -T`，stdin 为空，并通过私有 OpenSSH 启动诊断等待本地监听器／远程转发确认。绝不能让虚拟机 PowerShell 阻塞在 `Console.In.ReadToEnd`：Windows OpenSSH 断开后可能留下它，重复运行耗尽虚拟机提交内存。Appium delete 获确认后释放会话归属，即使后续诊断失败；回滚未确认时保留归属供清理。
 
-运行 tests/test-linux-transport.py，覆盖 POSIX classpath／文件映射、预构建归档内容、凭据拒绝、清理边界和变换后的 WebDriver 交接。Linux 操作者按 README.md 提供 TEST_ENV_LINUX_RUNTIME；主机负责全部 Gradle／测试执行和构建，已准备的虚拟机 Appium 桌面只运行应用。
+运行 tests/test-linux-transport.py，覆盖 POSIX classpath／文件映射、预构建归档内容、凭据拒绝、清理边界和变换后的 WebDriver 交接。Linux 操作者按[宿主机统一入口](skills/qemu-guests/references/host-tests.md#统一测试环境入口)提供 `TEST_ENV_LINUX_RUNTIME`；主机负责全部 Gradle／测试执行和构建，已准备的虚拟机 Appium 桌面只运行应用。
 
 运行 tests/test-test-environment.py，覆盖环境验证、argv／退出状态、租约竞争、服务转发角色、重启状态保留和协议透传。Docker shell／生命周期测试改用新入口。已有包／准备和状态检查仍独立。真实验收使用项目自身环境配置和主机构建；应用夹具不应进入本插件。
 
@@ -525,4 +525,47 @@ Java 测试应用若加载系统 EGL／GLES 而非随包 ANGLE，使用仅限测
 
 ## 离线 Shell 边界回归
 
-从 `me` 源码检出目录运行 Python 套件，其中可用共享夹具与命令归属运行时。前提、约定清单和保留的平台测试见[仓库开发文档](../../DEVELOPMENT.md#shell-边界回归测试)。
+从 `me` 源码检出目录运行 Python 套件，其中可用共享夹具与命令归属运行时。前提、约定清单和保留的平台测试见[仓库开发文档](https://github.com/storytellerF/me/blob/main/DEVELOPMENT.md#shell-边界回归测试)。
+
+## Windows 运行时实验与补丁来源
+
+使用 QEMU 11.1.2 及 `qemu_args: ["-accel", "whpx", "-cpu", "Westmere,-vmx,-svm"]` 时，四 vCPU 冷启动成功。未经修改的程序在客户机发起热重启时仍以 `Unexpected VP exit code 4` 失败。改为 Q35、UEFI 或屏蔽 x2APIC 没有解决实测故障。仅升级 QEMU 不足以证明兼容。
+
+随包 [WHPX 分区重置补丁](patches/qemu-11.1.2-whpx-partition-reset.patch)改编自[上游提案](https://patchew.org/QEMU/20260421205749.55060-1-mohamed@unpredictable.fr/)，不属于原版发行。Windows 11 上四 vCPU Windows Server 2025 热重启通过；当前 Appium 模式也通过宿主机运行的桌面 E2E 场景。重启验收在每次重启后，于已有周期超时内等待认证后的 Appium 就绪；只有 SSH 就绪不够。见[构建与验证](DEVELOPMENT.md#whpx-四-vcpu-windows-重启)。重置 API 要求 x64 Windows 11；Windows 10 和修补后的 UEFI 安装未验证。
+
+受管运行时还包含 [CET/XSAVE 能力修正](patches/qemu-11.1.2-whpx-cet-xsave.patch)。WHPX 宿主默认值不能启用所选客户机 CPU 模型排除或其 XSAVE/XSAVES 状态路径不支持的 CET 特性，避免向早于 XSAVE 的 Westmere 模型暴露影子栈。补丁变化选择新缓存，不触碰已有虚拟机进程和磁盘。
+
+实验 CPUID 缓存运行时在 Windows 11 WHPX 上，以四 vCPU、4 GiB RAM 完成 Sonoma 14.8.9 安装。修复首次启动服务加载和 SSH 访问组成员关系后，桌面登录、SSH 版本及 CPU 检查、已注册 QMP 捕获通过，未做 Docker 验证。它使用私有 Recovery 适配器，不等于随包完整安装 ISO 流程的端到端验收。范围及限制见 DEVELOPMENT.md。受管 Windows 运行时保持不变。Recovery 键盘输入区分按下和释放，并在安装交接前等待 Shell 提示。
+
+公开报告与这些症状相符：[QEMU #2042](https://gitlab.com/qemu-project/qemu/-/issues/2042)描述四 vCPU WHPX 重启失败，[#2402](https://gitlab.com/qemu-project/qemu/-/issues/2402)描述 Windows/UEFI 重启挂起。[qemu-virgl-whpx 项目](https://github.com/Tsuki-Bakery/qemu-virgl-whpx#Windows-guests)提供 Windows 启动示例，但也将重启失败列为限制。[dockur/windows](https://github.com/dockur/windows) 等 Linux KVM 配置可参考安装方式，不能作为 WHPX 重启修复证据。
+
+## Alpine 后端的资源采样记录
+
+一台有 28 个逻辑处理器、31.8 GiB RAM 的 Windows 宿主，使用内置 4-vCPU、4-GiB profile，并开启自动资源收集，执行缓存的 Elasticsearch 8.17 Testcontainers 集成测试。`VM_ACCELERATOR=auto` 选择 WHPX。Wrapper 记录命令成功、耗时 20 秒，Gradle 报告 16 秒，测试用例 14.89 秒，Elasticsearch 在 10.41 秒就绪。收集器得到 13 个有效样本，无采样错误。VM 冷启动到 SSH 和 Docker 就绪为 26 秒。同一持久磁盘上，先前 TCG 运行的 Elasticsearch 启动约 3 分 12 秒。
+
+| 范围 | CPU 平均 | CPU 峰值 | 内存平均 | 内存峰值 |
+| --- | ---: | ---: | ---: | ---: |
+| Windows 宿主全部活动 | 23.8% | 35.0% | 已用 29,145 MiB / 89.4% | 已用 29,279 MiB / 89.8% |
+| QEMU 进程 | 6.5% | 10.2% | 工作集 3,464 MiB | 工作集 3,472 MiB |
+| Alpine guest | 44.3% | 71.5% | 已用 1,732 MiB | 已用 2,967 MiB / 75.6% |
+
+宿主和 QEMU CPU 百分比按所有宿主逻辑处理器归一，guest 按四个 vCPU 归一。QEMU 和 guest CPU 平均值不包含最初计数基线。Guest 经 SSH 采样，因此包含少量测量开销。宿主全局内存反映测量机上无关应用的占用；为此 VM 规划资源时，参考 QEMU 工作集和 guest 指标。
+
+## 状态面板构建与验证
+
+以下命令从插件源码根目录执行。状态与屏幕的使用方法见[面板参考](skills/qemu-guests/references/status.md)。
+
+已检入的 `templates/status-panel.html` 从 `ui/` 生成。MCP server 运行时要求 Python 和 uv；只有重建 UI 才需要 Node。
+
+UI 构建支持原生 Windows 路径。Windows 状态探测在核实 QEMU 身份和读取加速器前，将 Git Bash/MSYS PID 转为原生 Windows PID。进程不存在报告停止，检查工具不可用报告未知。
+
+```bash
+npm ci --prefix ui
+npm run build --prefix ui
+npm test --prefix ui
+uv run --script tests/test-status.py
+# Browser tests against a simulated MCP Apps host:
+uv run --script tests/test-status-panel.py
+```
+
+浏览器测试需要已安装 Playwright Chromium（`uv run --with playwright==1.62.0 playwright install chromium`），或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指向已有 Chromium。CI 重建 bundle、运行协议／探测／浏览器测试，并验证生成 Codex 包。

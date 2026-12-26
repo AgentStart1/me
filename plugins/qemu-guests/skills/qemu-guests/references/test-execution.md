@@ -1,6 +1,6 @@
 # 测试执行与结果回收
 
-先按项目已有的测试命令选择流程。在 Ubuntu 直接运行程序、Python 测试或平台无障碍工具时，参照 [Ubuntu 原生测试](#ubuntu-原生测试)。宿主测试需要透明 Appium 传输或 Docker 服务时，参照[统一入口](../../../README.md#统一测试环境入口)。两条路径均遵循[测试授权范围](../SKILL.md#测试授权范围)和[资源生命周期](../SKILL.md#资源生命周期)。
+先按项目已有的测试命令选择流程。在 Ubuntu 直接运行程序、Python 测试或平台无障碍工具时，参照 [Ubuntu 原生测试](#ubuntu-原生测试)。宿主测试需要透明 Appium 传输或 Docker 服务时，参照[统一入口](host-tests.md#统一测试环境入口)。两条路径均遵循[测试授权范围](../SKILL.md#测试授权范围)和[资源生命周期](../SKILL.md#资源生命周期)。
 
 ## 运行包与修复
 
@@ -21,7 +21,7 @@
 
 ## 指定租约恢复
 
-1. 用 `python scripts/guest-vm.py recover <profile>` 只读查看原操作、租约标识与待回收状态。只对已退出的原持有者操作，检查专用范围、会话与相关子进程。仍在运行、无法确认进程身份或转发归属时保留现场。
+1. 用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" recover <profile>` 只读查看原操作、租约标识与待回收状态。只对已退出的原持有者操作，检查专用范围、会话与相关子进程。仍在运行、无法确认进程身份或转发归属时保留现场。
 2. 原生测试传输中断时用 `recover <profile> --lease <原租约> --output-dir <原输出目录>`。核实同一实例、测试账户、远端完成标记与本地清单后，接续取回退出码、日志和报告，校验再清理。已取回且相同的文件继续保留。输出位置不匹配、文件冲突或传输失败时保留证据。原输出目录或清单丢失时，根据租约中记录的位置和报告列表在原处重建。清理前按原传输摘要逐项核对退出码、日志、报告和缺失清单。已完成下载但中断清理时，使用相同命令核实本地结果及远端目录，接续清理。原输出丢失且远端仍完整时可重新下载。首败保存在 `transport-error.log`，后续传输错误使用独立日志。缺失报告记录在 `missing-reports.json`。读取 `recovered_test_status` 和原始结果，恢复命令成功不代表测试通过。
 3. 已核实的 APT 或清理完成记录可用 `recover <profile> --lease <原租约>` 在锁内复核并释放。证据缺失时停止操作。可显式停止已核实的独立启动实例，重新启动前必须先确认停机。
 4. 对无法自动确认的 Appium 会话、桌面操作等，操作者须独立核查原会话、进程、转发、日志和相关证据，确认清理完成后才可对这一项执行 `recover <profile> --lease <原租约> --confirm-clean`。此操作只确认已经完成的人工清理，不会停止任何服务。不得用于绕过待收回的原生测试报告或仍在进行的远端写入。旧版缺少清单的原生测试先从原私有目录人工收回证据。
@@ -35,24 +35,35 @@
 `scripts/run-native-test.py` 面向有 systemd 用户会话、支持 `systemd-run --expand-environment=no` 的 Ubuntu amd64。宿主使用 Python 3.11+、SSH 和 SCP。一次调用获取测试租约，核对 QEMU 原生进程和私有控制通道、SSH 端口及固定密钥，在新私有目录校验传输摘要，以普通用户在有时限的临时服务运行前台命令。工具只负责传递产物和执行已审查的测试命令，不提供不受信任代码的沙箱。
 
 - 用 `--input` 传单个预构建文件，`--executable` 另为本次副本添加执行位。可重复指定，文件名忽略大小写后须互不重名，不能带尾点或使用 Windows 设备名。用 `--report` 声明工作目录内要取回的普通文件名。每次使用私有父目录下尚不存在的 `--output-dir`。创建客户机目录前即保存 `recovery.json`，因此其中的路径只是预定目标，清理前须确认目录确由本轮创建。
-- X11 用例可按[示例](../../../README.md#ubuntu-原生测试)启动独立 Xvfb 与 D-Bus。确认屏幕、AT-SPI 可见性与真实输入反馈。要求 GPU、Wayland 或实体桌面的测试保留目标会话，不以 Xvfb 代替。模拟时间只传给被测进程。
+- X11 用例可按[示例](#x11-冒烟示例)启动独立 Xvfb 与 D-Bus。确认屏幕、AT-SPI 可见性与真实输入反馈。要求 GPU、Wayland 或实体桌面的测试保留目标会话，不以 Xvfb 代替。模拟时间只传给被测进程。
 - 检查 `exit-code.txt`、`stdout.log`、`stderr.log` 和声明的报告，包括跳过数、应用状态及失败证据。测试失败仍收集现有报告，零退出但缺报告也失败。确认本轮用户服务退出后回收临时目录与租约。传输中断、报告校验失败或无法确认清理时，保留租约和现场。先检查本轮私有输出中的 `recovery.json`，核对客户机、目录和用户服务归属，取回证据并确认清理后再恢复。虚拟机正常关机由本轮启动者单独执行。
+
+### X11 冒烟示例
+
+按[复用规则](work-guests.md#优先复用)确认客户机已就绪。以下示例使用在宿主机打包的[冒烟夹具](../../../DEVELOPMENT.md#ubuntu-原生桌面冒烟夹具)，验证环境为 Ubuntu 24.04 amd64。每次运行使用独立显示和 D-Bus，不继承常驻桌面会话。
+
+```bash
+python "${QEMU_PLUGIN_ROOT:?}/scripts/run-native-test.py" /private/guest.json \
+  --input /private/ubuntu-smoke.pyz --report smoke.xml --output-dir /private/run-01 \
+  --package python3-gi --package python3-pytest --package gir1.2-gtk-3.0 \
+  --package gir1.2-atspi-2.0 --package at-spi2-core --package libfaketime \
+  --package xvfb --package xauth --package xdotool --package dbus-daemon \
+  --timeout 90 -- /usr/bin/env GDK_BACKEND=x11 \
+  xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
+  python3 -I -B ubuntu-smoke.pyz -s
+```
+
+隔离显示与面板中的控制台帧缓冲不同。中断后按[指定租约恢复](#指定租约恢复)取回证据，恢复不会重新执行测试。
 
 ## Appium 运行需求与初始化
 
-可移植依赖需求留在项目中：Java 和 Appium 版本、正常驱动或插件依赖、系统运行库、预构建原生 classpath 坐标及桌面尺寸。虚拟机硬件、介质、SSH、加速器设置、预构建包位置和操作者启动命令留在项目外。通过 `scripts/prepare-appium-runtime.py` 打包已准备的本地扩展、预构建产物及 Windows 宿主机编译的显示辅助工具。`--requirements` 配合 `--platform` 还会执行项目声明的宿主机准备钩子。使用 `scripts/guest-vm.py install <private-profile> --requirements <project-requirements>` 自动配置桌面。仅在项目需要时声明 Java 版本及对应运行包。原生测试自行准备隔离显示和会话，不会自动继承桌面服务的显示或 D-Bus。
+可移植依赖需求留在项目中：Java 和 Appium 版本、正常驱动或插件依赖、系统运行库、预构建原生 classpath 坐标及桌面尺寸。虚拟机硬件、介质、SSH、加速器设置、预构建包位置和操作者启动命令留在项目外。通过 `scripts/prepare-appium-runtime.py` 打包已准备的本地扩展、预构建产物及 Windows 宿主机编译的显示辅助工具。`--requirements` 配合 `--platform` 还会执行项目声明的宿主机准备钩子。使用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" install <private-profile> --requirements <project-requirements>` 自动配置桌面。仅在项目需要时声明 Java 版本及对应运行包。原生测试自行准备隔离显示和会话，不会自动继承桌面服务的显示或 D-Bus。
 
-项目 `hooks.host_prepare` 可在宿主机构建、下载或暂存。`hooks.guest_setup` 可在离线运行时解包后执行自包含初始化脚本，使用显式参数和有限超时。运行前审查脚本。客户机钩子遵循共同构建位置规则，配置运行状态和安装预构建依赖。不得将项目脚本或命令编码到本插件。钩子失败或超时时终止并保留私有日志，不跳过失败初始化。运行 E2E 前准备完全部共享宿主机产物，UI 测试运行期间保持不可变。
-
-大型归档不放进 cloud-init YAML，改为从只读介质解包 seed 载荷。轮询 cloud-init 状态，不创建长期等待进程。通过确认归本轮 QEMU 所有的监听器验证 SSH 主机密钥固定值，保留每台虚拟机的指纹供后续连接。隔离 Linux 测试显示与面板中的控制台帧缓冲不同。
+项目钩子、离线载荷及主机密钥验证见[桌面初始化](initialization.md)。不要将项目脚本或命令固化到插件。运行 E2E 前准备完全部共享宿主机产物，UI 测试期间保持不可变。
 
 ## 执行与收集结果
 
-已配置的宿主机测试使用 `bash scripts/run-test-env.sh --config <project-environment.json> -- <host test command>`，连接 Docker 和／或客户机 Appium 传输。连接通过操作者管理的 `TEST_ENV_DOCKER_PROFILE`、`TEST_ENV_GUEST_PROFILE` 提供；项目 JSON 声明可移植工作区、属性、文件或目录、清理与启动角色，包括可选预构建 `artifacts`。旧 `run-testcontainers.sh` 为兼容性转发到此入口。
-
-代理适配器支持带引号的 JVM 参数文件，覆盖 Windows 宿主机到 Windows 客户机，以及 Windows、Linux 宿主机到 Linux 客户机。宿主机编译后暂存 classpath、JDK 和 agent 产物，镜像私有输入和输出，转发声明的回环服务端口，保留应用重启之间的客户机状态，并将输出收回原宿主机路径。绝不将宿主机 Windows JDK 发到 Linux。不支持的适配器应失败，不猜测。透明 `java-argfile` 中继不支持 macOS；该目标使用操作者管理的预备 Appium 启动适配器。
-
-已准备或自定义 Linux 环境可使用操作者管理的 `TEST_ENV_LINUX_RUNTIME` 覆盖，包含专用 POSIX 镜像根目录、已有客户机 Java 可执行文件、预构建宿主机原生 classpath 补充项，以及可选 Appium 端口。在项目外准备隔离的图形 Appium 会话、D-Bus、AT-SPI 和已解锁测试密钥环。映射声明角色和 classpath，将启动 capabilities 发给客户机 Java 运行时。原生诊断通过应用机器上的 Appium 执行，不让客户端在本地附加客户机 PID。
+宿主测试同时需要服务、产物传输或 Appium 时，使用[统一测试环境入口](host-tests.md)。透明 `java-argfile` 中继不支持 macOS，该目标使用操作者管理的预备 Appium 启动适配器。
 
 ## 失败与清理
 
@@ -60,6 +71,6 @@
 
 需要端口转发时，使用不启动远程 Shell 的 SSH 转发通道，确认每项转发应答。不要让远程 Shell 持续等待 stdin。Windows SSH 脚本保留在有界 stdin 传输上，不把越来越长的产物列表内联到编码命令行参数。输出交接失败时回滚新建 Appium 会话，删除结果不确定时保留管理责任。
 
-Appium 创建响应丢失、损坏或中断时，保留清理不确定的租约和私有输入，直到操作者确认远程清理。不得批量删除会话或自动清除租约。保留私有失败日志，分别报告原测试结果和未确认清理。
+Appium 创建响应丢失、损坏或中断时，按[会话结果不确定](host-tests.md#appium-创建结果不确定)处理。保留私有输入和失败日志，不批量删除会话。分别报告原测试结果和未确认清理。
 
 修改代理、传输、初始化快照或取消代码前，阅读[维护与验证](implementation-maintenance.md)。
