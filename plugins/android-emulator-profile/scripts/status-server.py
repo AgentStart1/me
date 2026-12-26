@@ -22,7 +22,7 @@ apps.add_resource(TextResource(uri=URI, name="Android Emulators", mime_type=APP_
     annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
     meta={"openai/ui": OpenAIUiToolMetadata(entrypoints=[OpenAIGlobalEntrypoint()]).model_dump(by_alias=True, exclude_none=True)})
 def status() -> CallToolResult:
-    """Read local Android status for the conversation panel without changing device state."""
+    """Read Android emulator inventory, ADB connectivity and readiness without changing device state."""
     snapshot = collect_status()
     return CallToolResult(structured_content=snapshot,
         content=[TextContent(type="text", text=json.dumps(snapshot), annotations=Annotations(audience=["assistant"]))])
