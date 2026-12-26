@@ -1,6 +1,6 @@
 ---
 name: test-report-sharing
-description: 将已有测试报告收集为可浏览站点、预览报告或分享报告 URL 时使用。支持 Gradle、Maven 等工具的 JUnit XML 和 HTML 输出。不因运行测试或分析失败就触发。
+description: 将已有的 JUnit XML 或 HTML 测试报告收集为可浏览站点，或预览、分享测试报告时使用。仅运行测试或分析测试失败时不触发。
 ---
 
 # 测试报告分享
