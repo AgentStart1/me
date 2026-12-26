@@ -107,7 +107,7 @@ class ResourceReader(
 - 检查通过后若关闭与启动并发，调用方可能取得已取消的句柄。读取任务成功完成即提交结果，已完成的句柄在关闭后仍可取值。读取开始后，取消等待者不会自动停止读取，调用方可以通过返回句柄的 `cancel()` 取消该次读取。
 - 即使从未初始化或初始化失败，也要在使用结束时调用 `reader.close()`。它可以重复调用，只取消读取器自己的任务。父作用域仍可运行，父作用域取消也会向下传播。
 - Android 中，若读取器归 Activity 所有，可在 [`Activity.onDestroy()`](https://developer.android.com/reference/android/app/Activity#onDestroy()) 直接调用 `reader.close()`，无需启动协程或阻塞主线程。需要确认清理结束时，再从读取器作用域外的有效协程调用 `reader.awaitClosed()`。
-- 即使没有人调用 [`join()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-job/join.html) 或等待者被取消，子任务仍会完成清理。`source` 由外部管理。
+- 即使没有人调用 [`join()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-job/join.html) 或等待者被取消，子任务仍会完成清理。
 
 由所有者提供线程安全、快速且不抛异常的 `reportFailure`。共享初始化和每次读取各自报告非取消失败，包括清理失败，无需有人等待。初始化等待句柄不重复报告。
 
