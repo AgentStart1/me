@@ -1,6 +1,6 @@
 # 验证与持续集成
 
-从源仓库根目录运行下方命令。两个验证工作流在每个 PR、推送到 `main` 及手动触发时运行。[validate-client-packages.yml](../.github/workflows/validate-client-packages.yml)（Validate client packages）验证全部可移植源码和 Codex、Claude 发行包；[test-plugins.yml](../.github/workflows/test-plugins.yml)（Test plugins）运行插件运行时套件，并检查每个套件已接入 CI。二者使用不同并发组，共同覆盖：
+从源仓库根目录运行下方命令。两个验证工作流在每个 PR、推送到 `main` 及手动触发时运行。[validate-client-packages.yml](../.github/workflows/validate-client-packages.yml)（Validate client packages）验证全部可移植源码和 Codex、Claude 发行包；[test-plugins.yml](../.github/workflows/test-plugins.yml)（Test plugins）检查每个运行时套件已接入 CI，并按变更范围运行套件。二者使用不同并发组，共同覆盖：
 
 - 全部八个可移植插件和两个客户端发行包，包括纯提示词插件、skill frontmatter、agent 路由、资源完整性、重新生成、CLI 行为及生成 Codex skill 检查。
 - `diff-sharing`、`test-report-sharing` 在独立矩阵作业运行的 Shell 套件。
@@ -12,7 +12,9 @@
 
 Python、npm、uv、Go、Playwright Chromium 和 Docker 构建层使用 Actions 缓存。即使 Chromium 已缓存，全新 runner 仍安装浏览器系统依赖。包检查独立于运行时作业只运行一次。新可执行插件必须在 [test-plugins.yml](../.github/workflows/test-plugins.yml) 添加运行时套件；所有插件清单和可移植提示词自动纳入包验证。提示词检查验证打包和结构，不验证模型行为。
 
-CI 变化时运行 `python tests/test-validation-workflow.py` 检查运行时套件覆盖。
+PR 按相对合并基点的全部改动判断，推送到 `main` 时比较推送前后。仅修改规则或文档（可附带插件版本号变化）时，跳过插件运行时套件，保留 CI 覆盖检查和双客户端发行包验证。其他清单字段、实现、测试或工作流有变化时运行完整套件。手动触发或无法确认变更范围时也运行完整套件。
+
+CI 变化时运行 `python tests/test-validation-workflow.py` 检查运行时套件覆盖，运行 `python tests/test-runtime-changes.py` 验证变更范围判断。
 
 Shell 套件通过 `bash plugins/<plugin>/tests/test-*.sh` 逐文件运行；UI 套件在 UI 目录运行 `npm ci`、`npm run build` 和 `npm test`；浏览器及后端通过 `uv run --script <test.py>`。代理在 `plugins/qemu-guests/scripts/docker-proxy` 运行 `go test -race ./...`。容器作业需要 Docker 和 Linux 运行时，构建与执行命令见工作流步骤。
 

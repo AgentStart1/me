@@ -11,6 +11,15 @@ assert config['name'] == 'Test plugins'
 assert package_config['name'] == 'Validate client packages'
 assert config['concurrency']['group'] != package_config['concurrency']['group']
 assert 'packages' not in jobs
+assert jobs['coverage']['outputs']['runtime'] == '${{ steps.changes.outputs.runtime }}'
+coverage_steps = jobs['coverage']['steps']
+selector = next(step for step in coverage_steps if step.get('id') == 'changes')
+assert selector['run'] == 'python scripts/runtime_changes.py >> "$GITHUB_OUTPUT"'
+assert any(step.get('run') == 'python tests/test-runtime-changes.py' for step in coverage_steps)
+for name, job in jobs.items():
+    if name != 'coverage':
+        assert job['needs'] == 'coverage', name
+        assert job['if'] == "needs.coverage.outputs.runtime != 'false'", name
 package_runs = '\n'.join(step.get('run', '') for job in package_config['jobs'].values()
                          for step in job['steps'])
 for client in ['codex', 'claude']:

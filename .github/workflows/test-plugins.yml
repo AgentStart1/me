@@ -16,9 +16,13 @@ concurrency:
 jobs:
   coverage:
     name: Plugin test coverage
+    outputs:
+      runtime: ${{ steps.changes.outputs.runtime }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -26,8 +30,14 @@ jobs:
           cache-dependency-path: scripts/requirements-validation.txt
       - run: python -m pip install -r scripts/requirements-validation.txt
       - run: python tests/test-validation-workflow.py
+      - id: changes
+        run: python scripts/runtime_changes.py >> "$GITHUB_OUTPUT"
+      - if: steps.changes.outputs.runtime != 'false'
+        run: python tests/test-runtime-changes.py
 
   sharing:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: ${{ matrix.plugin }} tests
     runs-on: ubuntu-latest
     strategy:
@@ -50,6 +60,8 @@ jobs:
       - run: python3 tests/test-report-snapshots.py
 
   report-browser:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: Report browser behavior
     runs-on: ubuntu-latest
     steps:
@@ -67,6 +79,8 @@ jobs:
       - run: uv run --script tests/test-report-browser.py
 
   android-status:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,6 +117,8 @@ jobs:
       - run: python3 plugins/android-device-lock/tests/test-controller.py
 
   qemu-status:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -135,7 +151,8 @@ jobs:
         run: |
           source plugins/qemu-guests/scripts/vm-utils.sh
           install_gvproxy
-          export GVPROXY_BINARY="$(gvproxy_binary)"
+          GVPROXY_BINARY="$(gvproxy_binary)"
+          export GVPROXY_BINARY
           python3 plugins/qemu-guests/tests/test-gvproxy-lifecycle.py
           python3 plugins/qemu-guests/tests/test-vm-lifecycle.py
       - run: python plugins/qemu-guests/tests/test-port-ranges.py
@@ -164,6 +181,8 @@ jobs:
       - run: python plugins/qemu-guests/tests/test-build-docker-proxy.py
 
   test-environments:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: Test environment protocol (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -196,6 +215,8 @@ jobs:
       - run: node --test plugins/qemu-guests/tests/test-appium-run.cjs plugins/qemu-guests/tests/test-macos-autologin.cjs plugins/qemu-guests/tests/test-prepare-runtime.cjs
 
   windows-msys2-path:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: Windows MSYS2 path regression
     runs-on: windows-latest
     steps:
@@ -229,6 +250,8 @@ jobs:
         run: python plugins/qemu-guests/tests/test-vm-shell-handoff.py
 
   windows-runtime:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: Windows native ownership and reports
     runs-on: windows-latest
     env:
@@ -255,6 +278,8 @@ jobs:
       - run: python tests/test-report-launchers.py
 
   windows-shell-contracts:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: Windows Python-driven Shell contracts
     runs-on: windows-latest
     env:
@@ -274,6 +299,8 @@ jobs:
       - run: python plugins/qemu-guests/tests/test-vm-utils.py
 
   windows-device-lock:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: Windows device lock controller
     runs-on: windows-latest
     steps:
@@ -284,6 +311,8 @@ jobs:
       - run: python plugins/android-device-lock/tests/test-controller.py
 
   docker-proxy:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: QEMU Docker proxy Go tests
     runs-on: ubuntu-latest
     defaults:
@@ -299,6 +328,8 @@ jobs:
       - run: go test -race ./...
 
   linux-container:
+    needs: coverage
+    if: needs.coverage.outputs.runtime != 'false'
     name: QEMU unprivileged container runtime
     runs-on: ubuntu-latest
     steps:
