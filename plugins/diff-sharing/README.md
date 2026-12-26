@@ -8,6 +8,8 @@
 
 ## 本地预览
 
+写入前检查已有服务是否仍在分享输出目录或其上级目录。访问范围超出本次授权或无法确认时，在所有服务根目录之外新建专用目录。与用户指定位置冲突时，先确认替代位置。生成和预览使用相同的 `--output-dir` 或 `REPORT_OUTPUT_DIR`。仅生成时只运行示例中 `&&` 前的命令，使用它打印的快照路径，不启动服务。
+
 需要 Git 和 Python 3.10+。从目标 Git 仓库内任意目录运行，将示例路径替换为已安装插件的绝对路径。以下 Bash 示例比较 `main` 与工作区中已跟踪的内容。
 
 ```bash
@@ -24,9 +26,11 @@ python /path/to/plugin/scripts/start-ngrok.py --local-only
 
 历史模式按 `base...compare` 比较共同祖先与目标提交。默认工作区模式忽略 `--compare-ref`。比较范围、渲染器和统计的核对方法见[差异分享指引](skills/diff-sharing/SKILL.md#确定比较范围)。
 
-`difft` 成功渲染比较时，页面默认选择 Difftastic；否则选择 Git diff，并说明渲染器缺失或失败的原因。
+## 差异展示
 
-报告索引和差异详情默认跟随系统浅色或深色偏好，打开期间切换系统主题也会即时更新；新增和删除保持各自的语义配色。
+`difft` 渲染成功时默认选择 Difftastic，保留 Git diff 选项。缺失或渲染失败时默认选择 Git diff 并说明原因。保留 Difftastic 行内与并排布局切换、新旧源码上下文和变更结构片段的强调显示。
+
+报告索引和差异详情跟随系统浅色或深色偏好，打开期间切换主题也会即时更新。新增和删除保持各自的语义配色。
 
 ## 访问范围
 
@@ -61,6 +65,8 @@ python /path/to/plugin/scripts/start-ngrok.py --local-only
 | `DIFFTASTIC_PARSE_ERROR_LIMIT` | 文本回退前的解析错误数 | `100` |
 
 ## 安装与开发
+
+差异页使用随包的 `templates/diff-report.html` 和 `templates/diff-report.css`，结构化内容使用 `templates/difftastic-content.html`。
 
 从 [Codex 发行仓库](https://github.com/storytellerF/me.codex) 或 [Claude 发行仓库](https://github.com/storytellerF/me.claude) 安装。维护插件时参阅[源码与打包约定](https://github.com/storytellerF/me/blob/main/DEVELOPMENT.md#可移植源码与客户端生成)。
 
