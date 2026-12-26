@@ -21,6 +21,8 @@ description: 实现、调试、审查或重构 Android RecyclerView 列表时使
 4. 只有以上三种方案都无法表达更新时，才手动调用 `DiffUtil.calculateDiff`。
 5. 避免 `notifyDataSetChanged()`。只有命令式、范围很小且与列表数据无关的状态变化才手动发精确通知，局部绑定优先用 payload。
 
+禁止直接使用 `ConcatAdapter`，包括声明、构造、增删子 adapter 或自行封装。仅允许通过 Paging 的首尾加载状态便捷方法间接使用。
+
 ## 行模型与稳定标识
 
 - 使用不可变 UI 模型，异构行优先用密封类型。所有参与差异计算的列表和条目都必须是不可变快照，提交后不得修改。
@@ -71,15 +73,15 @@ viewLifecycleOwner.lifecycleScope.launch {
 }
 ```
 
-- 前后分页的加载提示和重试用 [`LoadStateAdapter`](https://developer.android.com/reference/kotlin/androidx/paging/LoadStateAdapter) 作为页眉或页脚。默认只显示加载和错误。若需显示分页结束，重写 `displayLoadStateAsItem`，让 `NotLoading` 且 `endOfPaginationReached` 为真时也显示对应行。
+- 业务页眉、分区、内容、空行和页脚由同一个 adapter 用不同视图类型呈现。分页时在分页流中组织这些行，不在 adapter 内混用 Paging 快照与手动维护的可变列表。
+- 用 `withLoadStateHeader`、`withLoadStateFooter` 或 `withLoadStateHeaderAndFooter` 挂接首尾的 [`LoadStateAdapter`](https://developer.android.com/reference/kotlin/androidx/paging/LoadStateAdapter)，将返回值直接交给 RecyclerView。默认只展示加载进度和错误，可在错误行提供重试。若需显示分页结束，重写 `displayLoadStateAsItem`，让 `NotLoading` 且 `endOfPaginationReached` 为真时也显示对应行。
 - 观察 `pagingAdapter.loadStateFlow` 处理页面加载和错误。显示空状态前还要确认刷新成功且当前没有业务行。
-- 不在 adapter 内混用 Paging 快照与手动维护的可变列表。页眉、内容、空行或页脚的职责、加载状态或更新节奏独立时，用 `ConcatAdapter`。
 
 ## 布局、滚动与性能
 
 - 按布局选择 LayoutManager，自定义实现须经过测试。网格加载页脚用 `SpanSizeLookup` 跨全部列。
 - 仅在条目内容不影响 RecyclerView 尺寸时用 `setHasFixedSize(true)`。只有变化动画引起视觉异常且 payload 无法解决时，才禁用变化动画。
-- 复合页面优先用单个多视图类型 RecyclerView 或 `ConcatAdapter`，避免滚动冲突。嵌套时共享 `RecycledViewPool`，保持子 adapter 稳定，按测量结果设置预取。
+- 复合页面优先用一个 RecyclerView 承载多个区段，避免滚动冲突。嵌套时共享 `RecycledViewPool`，保持子 adapter 稳定，按测量结果设置预取。
 - 前插后，若列表停在起点却看不到新行，或出现锚点跳动、动画异常，先核对差异计算得到的插入位置。按稳定 ID 比较同一可见条目前后的偏移，检查布局方向、滚动位置和条目高度。
 
 ## 验证
