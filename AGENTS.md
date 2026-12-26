@@ -12,7 +12,10 @@
 
 ## 文档与版本
 
-- 每个 skill 必须能独立使用。`SKILL.md`、配套参考和关联 agent 提示词不得点名、链接或要求使用其他 skill，即使它们同属一个插件。插件 README 可以按任务列出各项 skill。
+- 插件 `README.md` 面向使用者，只介绍各项 skill 的用途、适用场景和入口。安装与迁移说明归客户端发行文档，构建和维护步骤归开发文档。
+- `SKILL.md` 写适用条件、判断规则、操作与验证要求。参数表、平台细节、示例和排障步骤按需放到该 skill 的 `references/`，从使用位置链接。
+- `agents/*.md` 写委派范围、权限边界、需要核对的风险和交付结果。保留关键约束，不要求再次加载 skill，也不复制整套操作手册。
+- 每个 skill 必须能独立使用。`SKILL.md`、配套参考和关联 agent 提示词不得点名、链接或要求使用其他 skill，即使它们同属一个插件。
 - 按只启用当前 skill 的情形检查规则和示例。不得假定项目采用其他 skill 特有的架构，也不得依赖仅在其他 skill 中定义的术语或示例对象。在当前 skill 或其自有参考中说明必要的判断条件、职责和示例输入。
 - 修改 skill 或 agent 时，核对其 `SKILL.md`、插件 README 和适用的引用。已有说明仍准确时无需更新入口。按需提取专题，参阅 [项目文档与规则](plugins/general-coding-practices/skills/project-docs-and-rules/SKILL.md)。
 - 插件版本格式为 `MAJOR.MINOR.PATCH-YYYYMMDDHHMMSS`。生成清单版本与源清单一致。每个 PR 的语义版本最多升级一次，后续修改可刷新时间后缀。
