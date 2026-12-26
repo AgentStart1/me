@@ -13,7 +13,7 @@ description: Android 运行或测试需要准备、启动模拟器，配置 AVD 
 
 ## 只读状态与屏幕预览
 
-调用 `android_emulator_status`，从全局侧栏或对话旁打开 **Android Emulators** 面板。它读取已配置 AVD、ADB 连接和启动就绪状态，不启动或重置设备。MCP Apps 不可用时，用 Python 3 运行 `scripts/emulator_status.py`，概述 JSON 快照。
+调用 `android_emulator_status`，从全局侧栏打开 **Android Emulators** 面板。它读取已配置 AVD、ADB 连接和启动就绪状态，不启动或重置设备。MCP Apps 不可用时，用 Python 3 运行 `scripts/emulator_status.py`，概述 JSON 快照。
 
 截屏由面板显式操作触发，使用仅供应用调用的 `android_emulator_screenshot` 工具。不要添加自动截屏轮询。缺少 ADB 连接表示不可用或未知，不能证明全部 AVD 已停止。其他清单目录通过 `ANDROID_AVD_HOME` 指定，明确的 ADB 可执行文件通过 `ANDROID_ADB_COMMAND` 指定；查找和连接判定见[状态面板说明](references/status-and-network.md#本地运行环境)。
 

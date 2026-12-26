@@ -1,6 +1,6 @@
 # Device Leases 状态面板
 
-在支持 MCP Apps 的宿主应用全局侧栏或对话标签页打开 **Device Leases**，或调用 `android_device_lock_status`。只读面板显示各 ADB 设备的连接、租约状态、任务、项目目录名、归属宿主机和 PID，以及剩余租约时长。可按设备、序列号、任务或归属过滤，手动刷新，或在可见时启用每十秒自动刷新。
+在支持 MCP Apps 的宿主应用全局侧栏打开 **Device Leases**，或调用 `android_device_lock_status`。只读面板显示各 ADB 设备的连接、租约状态、任务、项目目录名、归属宿主机和 PID，以及剩余租约时长。可按设备、序列号、任务或归属过滤，手动刷新，或在可见时启用每十秒自动刷新。
 
 面板根据到期时间展示观测结果，未校验全部租约字段。确认归属、接管和释放仍须由租约控制器校验。
 
@@ -15,7 +15,7 @@
 
 ## 本地运行环境
 
-在支持 MCP Apps 和 OpenAI 侧栏或对话入口的宿主应用中，`.mcp.json` 注册本地 stdio 服务。安装 [uv](https://docs.astral.sh/uv/) 并让 adb 在该服务的环境中可用。排查时从插件根目录按需选择一条命令。
+在支持 MCP Apps 和 OpenAI 全局侧栏的宿主应用中，`.mcp.json` 注册本地 stdio 服务。安装 [uv](https://docs.astral.sh/uv/) 并让 adb 在该服务的环境中可用。排查时从插件根目录按需选择一条命令。
 
 ```bash
 uv run --script scripts/status-server.py
