@@ -24,9 +24,11 @@
 
 ## 数据保护
 
+两个擦除选项都只把 `true`、`TRUE`、`yes`、`YES`、`1`、`on`、`ON` 识别为真值，按所列大小写精确匹配。
+
 - 新 AVD 尚无 userdata 且使用默认数据路径时，允许首次设置分区大小。保留 SDK 默认的 `disk.dataPartition.path=<temp>`。
-- 已有 userdata 镜像、使用自定义数据分区路径或设置了 `EMULATOR_VALUE_data` 时，改变分区大小需要在配置文件中显式允许 `EMULATOR_ALLOW_DATA_WIPE=true`。控制器在此时追加 `-wipe-data`，缺少许可就拒绝变更。
-- 即使分区大小不变，`EMULATOR_FLAG_wipe_data=true` 也会直接请求擦除。两种方式都需要对该 AVD 的明确擦除授权，均不得设为日常默认值。
+- 已有 userdata 镜像、使用自定义数据分区路径或设置了 `EMULATOR_VALUE_data` 时，改变分区大小需要在配置文件中显式启用 `EMULATOR_ALLOW_DATA_WIPE`。控制器在此时追加 `-wipe-data`，缺少许可就拒绝变更。
+- 即使分区大小不变，启用 `EMULATOR_FLAG_wipe_data` 也会直接请求擦除。两种方式都需要对该 AVD 的明确擦除授权，均不得设为日常默认值。
 
 ## 启动保护与恢复
 
