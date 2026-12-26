@@ -1,6 +1,6 @@
 # iOS 与 Swift Host
 
-Host 不依赖 `UIView`、`UIViewController` 和 SwiftUI `View` 类型。使用 actor 或注入的串行执行器协调 Host，轻量状态更新可在 `MainActor` 上完成。通过项目观察机制分别发布不可变状态和一次性副作用。
+Host 不依赖 `UIView`、`UIViewController` 和 SwiftUI `View` 类型。使用 actor 或注入的串行执行器协调 Host，轻量状态更新可在 `MainActor` 上完成。通过项目观察机制发布不可变状态，将导航、临时呈现请求等一次性副作用与状态分开。
 
 Host 持有私有刷新任务，关闭后拒绝新请求。假设项目提供符合 `Sendable` 的 `ProfileRepository` 协议、`Profile` 和不可变 `ProfileState`。仓库将表示取消的底层错误归一为 `CancellationError`。`reducing` 处理成功或普通失败并结束加载，`endingRefresh` 仅结束加载。示例省略状态订阅和副作用通道。
 
@@ -62,7 +62,6 @@ actor ProfileHost {
 
 `await host.refresh()` 只等待 actor 受理操作。刷新任务在 Host 内处理取消，结束当前加载且不发布普通失败。所有者退出时解除订阅并调用 `await host.close()`。Host 请求取消并拒绝迟到结果，底层工作须配合取消。
 
-- UIKit 和 SwiftUI 渲染保留在 `MainActor`，同时不让独立于框架的 Host 依赖 UI 类型。
+- UIKit 和 SwiftUI 渲染保留在 `MainActor`。
 - 阻塞或 CPU 密集工作通过注入的工作依赖执行，不在 `MainActor` 执行。
-- 临时导航和呈现请求与持久状态分别建模。
 - actor 在跨越 `await` 时可重入。应用异步结果前，拒绝被取代的请求、取消先前工作，或串行执行完整操作。
