@@ -23,7 +23,7 @@ description: 将已有测试报告收集为可浏览站点、预览报告或分�
 
 写入前核对输出目录及上级目录的现有共享范围。超出本次授权或范围不明时，在所有服务根目录之外新建专用目录。更换用户指定位置前先确认。
 
-从目标项目用绝对路径调用已安装插件的脚本。`REPORT_PLUGIN_ROOT` 仅在本会话中指向插件根目录。以下示例只收集已有报告。
+从目标项目用绝对路径调用已安装插件的脚本。`REPORT_PLUGIN_ROOT` 仅在本会话中指向插件根目录。
 
 ```bash
 "${REPORT_PLUGIN_ROOT:?}/scripts/collect-test-results.sh" --project-dir "$PWD"
@@ -40,12 +40,12 @@ description: 将已有测试报告收集为可浏览站点、预览报告或分�
 "${REPORT_PLUGIN_ROOT:?}/scripts/start-ngrok.sh" --project-dir "$PWD" --local-only
 ```
 
-- 只有用户要求公开分享时才省略 `--local-only` 并使用 ngrok，保存凭据不构成授权。公开前检查整个输出目录，包括旧快照。混有未获准分享的内容时，换用干净的专用目录重新收集，核对后再启动服务。
+- 只有用户要求公开分享时才省略 `--local-only` 并使用 ngrok，保存凭据不构成授权。服务以整个输出目录为根，公开前检查其中的所有文件，包括旧快照。混有未获准分享的内容时，换用干净的专用目录重新收集，核对后再启动服务。
 - 公开隧道需要通过 `NGROK_AUTHTOKEN` 或已保存的配置提供有效凭据。ngrok 缺失、无法启动或认证失败时，说明原因并确认回环服务仍可用。不自动安装 ngrok，不声称支持匿名免费访问。
 - 核实页面对应本次快照后返回可用的 URL，回退时返回本地地址。使用期间保持启动器运行。停止时只清理本次启动的服务和隧道，保留已有服务。只有服务和读取者都已结束，才能清理专用报告缓存。
 
 ## 运行时与配置
 
-查看当前版本时，按输出目录中 `current.json` 的 `generation` 定位 `generations/<id>/`。`generate-report-site.sh` 可单独组装旧平面缓存或复用完整站点，无需重复执行。
+每次成功收集都以完整快照替换当前版本，不累加计数。删除的报告不再进入下一快照，链接资源复制为快照内的文件。查看当前版本时，按输出目录中 `current.json` 的 `generation` 定位 `generations/<id>/`。`generate-report-site.sh` 可单独组装旧平面缓存或复用完整站点，无需重复执行。
 
-各 Bash 入口均可换用同名 `.py`。Python 3.10+ 脚本使用标准库，无需 GNU 文本工具或 jq。相对 `--output-dir` 和 `REPORT_OUTPUT_DIR` 均以原调用目录解析，不改变工作目录。解释器、端口和缓存默认值见 [README 配置表](../../README.md#配置)。
+各 Bash 入口均可换用同名 `.py`。Python 3.10+ 脚本使用标准库，无需 GNU 文本工具或 jq。相对 `--output-dir` 和 `REPORT_OUTPUT_DIR` 均以原调用目录解析，不改变工作目录。解释器、端口和缓存默认值见[运行配置](references/report-runtime.md#配置)。
