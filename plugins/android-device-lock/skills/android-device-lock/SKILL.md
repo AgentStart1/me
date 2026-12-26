@@ -66,4 +66,5 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 ## 工具与运行环境
 
 - `scripts/adb-device-lock.py` 是 Python 3.10+ 控制器，Windows 和 Unix 均可直接调用。兼容入口 `scripts/adb-device-lock.sh` 依次尝试 `python3` 和 `python`，也可用 `ANDROID_DEVICE_LOCK_PYTHON` 显式选择。两者均支持 `run`、`acquire`、`renew` 和 `release`，参数相同。
+- 运行租约控制器时，确保当前环境可直接执行 `adb`。面板参考中的 `adb` 查找规则仅适用于只读状态收集器。
 - Git Bash 启动器保留设备端 Android 路径，Python 控制器使用原生临时文件路径上传元数据。Windows 上带 shebang 的命令由 Git Bash 按原参数执行，声明的解释器须在其环境中可用。
