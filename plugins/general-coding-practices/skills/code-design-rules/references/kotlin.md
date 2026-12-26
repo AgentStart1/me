@@ -2,8 +2,7 @@
 
 ## 原生机制与执行上下文
 
-- 优先使用 `coroutineScope`、`supervisorScope`、`withContext`、`Flow`、`Channel`、`Mutex`、`Semaphore`、`StateFlow` 和 `SharedFlow` 等协程 API。
-- 新设计避免围绕原始 `Thread`、`thread`、`Runnable`、`HandlerThread`、`Executor`、`ExecutorService`、`Future` 或直接管理 Java 线程池展开。隔离必要的 Java 互操作，明确取消和关闭行为。
+- 新设计优先使用 Kotlin 协程，避免围绕原始 `Thread`、`thread`、`Runnable`、`HandlerThread`、`Executor`、`ExecutorService`、`Future` 或直接管理 Java 线程池展开。隔离必要的 Java 互操作，明确取消和关闭行为。
 - 使用 `delay`，而非 `Thread.sleep`。无法避免的阻塞 I/O 放到适当的调度器；计算任务使用适合 CPU 工作的调度器。
 - 仅切换调度器并不能让任意阻塞调用支持取消。
 - 将 `runBlocking` 限制在小型同步边界，例如 CLI 入口、旧系统集成或无法使用协程测试 API 的测试。说明为什么难以使用挂起接口。
