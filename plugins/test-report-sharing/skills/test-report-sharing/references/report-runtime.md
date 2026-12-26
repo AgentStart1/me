@@ -6,7 +6,7 @@
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `REPORT_OUTPUT_DIR` | 收集报告的输出目录 | `~/.cache/test-reports/<project-hash>` |
+| `REPORT_OUTPUT_DIR` | 快照输出根目录 | `~/.cache/test-reports/<project-hash>` |
 | `TEST_RESULT_DIRS` | 兼容旧版的冒号分隔报告目录，`REPORT_DIRS` 为别名；Windows 盘符路径使用重复的 `--test-dir DIR` | 自动检测 HTML/JUnit 位置 |
 | `NGROK_AUTHTOKEN` | ngrok 令牌覆盖值 | 未设置时使用保存凭据 |
 | `NGROK_PORT` | 回环服务端口，可用 `--port` 覆盖 | `8080` |
@@ -16,7 +16,7 @@
 
 默认缓存键根据项目目录的原生 Python 路径计算。升级后重新收集，或用相同的 `--output-dir` 复用兼容的旧缓存。
 
-每次生成使用独立目录。服务只提供所选快照，根地址在切换后保持不变。旧页面的资源地址失效时，从根地址重新打开。旧快照不会自动删除。Ctrl+C 只停止当前启动器管理的服务与隧道。
+服务只提供所选快照，根地址在切换后保持不变。旧页面的资源地址失效时，从根地址重新打开。旧快照不会自动删除。Ctrl+C 只停止当前启动器管理的服务与隧道。
 
 ## 报告展示
 

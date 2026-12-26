@@ -6,11 +6,21 @@ import re
 import shutil
 import hashlib
 import subprocess
+import sys
 from urllib.parse import quote
 from datetime import datetime
-from report_runtime import output_parser, render, timestamp, write_json, report_snapshot, ensure_site, materialize_tree
 
-TEMPLATES = Path(__file__).resolve().parent.parent / 'templates'
+PLUGIN = Path(__file__).resolve().parents[1]
+# Only portable sources have plugin.json. Distributions import the adjacent copy.
+if (PLUGIN / 'plugin.json').is_file():
+    sys.path.insert(0, str(PLUGIN.parents[1] / 'scripts/report-sharing'))
+
+from report_runtime import (
+    run_cli, serve, output_parser, render, timestamp, write_json,
+    report_snapshot, ensure_site, materialize_tree,
+)
+
+TEMPLATES = PLUGIN / 'templates'
 DEFAULT_DIRS = ('build/reports', 'app/build/reports', 'androidApp/build/reports',
                 'shared/build/reports', 'build/test-results', 'app/build/test-results',
                 'shared/build/test-results', 'target/surefire-reports',

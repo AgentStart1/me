@@ -6,7 +6,7 @@
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `REPORT_OUTPUT_DIR` | 生成产物目录 | `~/.cache/diff-reports/<project-hash>` |
+| `REPORT_OUTPUT_DIR` | 快照输出根目录 | `~/.cache/diff-reports/<project-hash>` |
 | `NGROK_AUTHTOKEN` | ngrok 令牌覆盖值 | 未设置时使用保存凭据 |
 | `NGROK_PORT` | 回环服务端口，可用 `--port` 覆盖 | `8080` |
 | `PYTHON_COMMAND` | Shell 启动器使用的 Python 3.10+ 可执行文件 | 先 `python3`，后 `python` |
@@ -22,7 +22,7 @@
 
 默认缓存键根据 Git 仓库根目录的原生 Python 路径计算。升级后重新生成，或用相同的 `--output-dir` 复用兼容的旧缓存。
 
-每次生成使用独立目录。服务只提供所选快照，根地址在切换后保持不变。旧页面的资源地址失效时，从根地址重新打开。旧快照不会自动删除。Ctrl+C 只停止当前启动器管理的服务与隧道。
+服务只提供所选快照，根地址在切换后保持不变。旧页面的资源地址失效时，从根地址重新打开。旧快照不会自动删除。Ctrl+C 只停止当前启动器管理的服务与隧道。
 
 ## 差异展示
 

@@ -2,7 +2,7 @@
 
 `diff-sharing` 和 `test-report-sharing` 使用 Python 3.10+ 标准库控制器。同名 `.py` 入口负责参数解析、报告生成与收集、回环服务和隧道生命周期；`.sh` 只选择解释器并转发参数。公开隧道仍需要 ngrok 和凭据。
 
-共享运行时的权威源码为 `scripts/report-sharing/report_runtime.py`。修改后运行 `python scripts/sync-report-runtime.py`，将相同副本打包到两个可独立安装的插件；`--check` 检查副本一致性。维护的页面主体放在各插件 `templates/` 目录。
+两个插件在源码树中直接加载 `scripts/report-sharing/report_runtime.py`。构建 Codex 和 Claude 发行包时，打包器将该文件复制到各插件的 `scripts/` 目录，安装后各自独立运行。按[发行包验证](../DEVELOPMENT.md#构建与验证发行包)核对随包文件。维护的页面主体放在各插件 `templates/` 目录。
 
 运行两个插件的轻量 Shell 兼容套件，以及 `python tests/test-report-python.py`、`python tests/test-report-snapshots.py`、`python tests/test-report-launchers.py` 和 `python tests/test-validation-workflow.py`。通过 `uv run --with playwright==1.62.0 playwright install --with-deps chromium` 安装浏览器，再运行 `uv run --script tests/test-report-browser.py`。Windows 将 Git Bash 加入 PATH，或通过 `BASH_TEST_BINARY` 指定其绝对可执行路径，以验证 Shell 分派约定（Windows CI 也这样避免 WSL `bash.exe` shim）。`PLAYWRIGHT_CHROMIUM_EXECUTABLE` 可选择已安装 Chromium。
 
@@ -28,7 +28,7 @@
 
 将 `REPORT_TEST_PLUGINS` 指向生成客户端的绝对 `plugins/` 目录，可测试随包入口。回环测试从子目录启动，验证默认缓存选择、`--project-dir`、取消、ngrok 失败及模拟运行中隧道。Windows 使用新进程组和 Ctrl+Break 验证平滑取消；操作系统强制终止无法运行清理。这些测试不验证真实 ngrok 认证。
 
-可直接通过 `python /path/to/plugin/scripts/<command>.py` 运行报告。跨平台自定义根目录使用重复 `--test-dir DIR`；`--test-dirs`、`TEST_RESULT_DIRS` 和 `REPORT_DIRS` 保留旧冒号分隔方式。升级旧收集缓存后使用全新输出目录。
+可直接通过 `python /path/to/plugin/scripts/<command>.py` 运行报告。跨平台自定义根目录使用重复 `--test-dir DIR`；`--test-dirs`、`TEST_RESULT_DIRS` 和 `REPORT_DIRS` 保留旧冒号分隔方式。旧缓存可能包含子模块报告时，换用新的输出根目录重新收集。
 
 ## 快照发布与清理
 

@@ -1,8 +1,6 @@
 """Native entrypoint regressions using temporary reports and Git repositories."""
 import base64
 import json
-import os
-from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -10,8 +8,6 @@ import shutil
 import hashlib
 from itertools import product
 
-ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = Path(os.environ.get('REPORT_TEST_PLUGINS', ROOT / 'plugins'))
 PLUGIN = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1] in ('diff-sharing', 'test-report-sharing') else None
 
 
@@ -19,11 +15,6 @@ from report_test_support import ReportFixture, published
 
 
 class ReportTests(ReportFixture):
-    def test_bundled_runtime(self):
-        source = (ROOT / 'scripts/report-sharing/report_runtime.py').read_bytes()
-        for name in ('diff-sharing', 'test-report-sharing'):
-            self.assertEqual(source, (ROOT / 'plugins' / name / 'scripts/report_runtime.py').read_bytes())
-
     @unittest.skipIf(PLUGIN == 'diff-sharing', 'Other plugin')
     def test_recursive_output_is_rejected(self):
         root = self.project / 'custom space & reports'
