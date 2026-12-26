@@ -40,3 +40,7 @@
 ## 从 Kotlin 编码实践迁移
 
 `kotlin-coding-practices` 已并入 `general-coding-practices`。安装或更新后者，通过客户端插件管理器移除旧 Kotlin 插件。将显式 `kotlin-project-rules` 引用改为 `code-design-rules`；Kotlin 指引保留在其平台参考中。
+
+## 从 Android 设备锁的 `run` 迁移
+
+`android-device-lock` 从 0.6.0 起移除 `run`。将原来的 `run … -- 测试命令` 改为先 `acquire`，成功后自行执行测试并按需 `renew`，确认设备工作停止后 `release`。三个命令都必须传入同一个私有 `--token-file` 路径。参见[租约生命周期和清理示例](plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)。

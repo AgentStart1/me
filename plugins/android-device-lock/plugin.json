@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "android-device-lock",
-  "version": "0.5.7-20261226213427",
+  "version": "0.6.0-20261226232643",
   "description": "跨项目、跨测试框架的 Android adb 设备锁，独立于目标项目运行。",
   "author": {
     "name": "Local Android Practices"

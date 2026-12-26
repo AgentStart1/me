@@ -30,7 +30,7 @@ Shell 套件通过 `bash plugins/<plugin>/tests/test-*.sh` 逐文件运行；UI 
 | --- | --- |
 | `plugins/android-emulator-profile/tests/test-install-sdk.py` | 项目归档保留、不使用 sudo、复用更新工具、升级备份 |
 | `plugins/android-emulator-profile/tests/test-start-avd-docker.py` | 真实配置、创建和启动 Shell 桥接，精确 AVD 名称，拒绝锁冲突和未授权擦除，配置与 argv 传递，首次启动和调整大小幂等性，Unix 取消 |
-| `plugins/android-device-lock/tests/test-device-lock.py` | 通过模拟 adb 执行真实 CLI 和远程模板：过期租约竞态、错误归属、续租、无效 JSON 或类型、发布失败、控制字符、命令状态与恢复令牌 |
+| `plugins/android-device-lock/tests/test-device-lock.py` | 通过模拟 adb 执行真实 CLI 和远程模板：过期租约竞态、错误归属、续租、无效 JSON 或类型、发布失败、控制字符、超时诊断、guard 清理与恢复令牌 |
 | `plugins/qemu-guests/tests/test-apk-mirror-selection.py` | 自动和手动选择、HTTPS 验证、回退及无效输入 |
 | `plugins/qemu-guests/tests/test-port-ranges.py` | 平台、默认与显式边界，冲突，出站分离，渲染客户机监督器启动和恢复失败，seed 清理和信号清理 |
 | `plugins/qemu-guests/tests/test-sync-workspace.py` | 真实归档过滤和暂存传输，拒绝不安全目标和缺失源 |
@@ -46,13 +46,14 @@ Linux CI 保留这些运行时入口，Windows CI 也运行八个插件 Shell �
 
 ## 设备租约控制器
 
-`android-device-lock/scripts/adb-device-lock.py` 管理宿主机租约操作。Shell 入口选择 Python 3.10+；`lock-metadata.py` 仍是可导入的严格元数据验证器，并保留兼容命令入口。设备修改继续通过远程 mkdir guard 串行执行。归属令牌在元数据发布前持久化，远程删除失败时保留。
+`android-device-lock/scripts/adb-device-lock.py` 提供 `acquire`、`renew` 和 `release`，均要求显式指定 `--token-file`。Shell 入口选择 Python 3.10+。调用方管理测试进程、续租和退出状态，参见[租约生命周期](../plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)。
 
-运行 `python plugins/android-device-lock/tests/test-device-lock.py` 测试模拟设备竞态与失败，运行 `python plugins/android-device-lock/tests/test-controller.py` 测试原生控制器及取消，不代表真实设备验证结果。
+设备修改通过远程 mkdir guard 串行执行，`lock-metadata.py` 严格校验元数据。发布前写入本地令牌。释放时在 guard 内核对归属并删除租约，等 guard 清理成功后才删除已核对的本地令牌。三个命令都在清理成功后报告成功，远程租约已不存在时不会删除无法核对的令牌文件。
 
-命令管理使用带启动门的 Windows Job Object：包装器加入 job 后用户代码才开始。清理终止 job 并等待活动进程数为零。Unix 即使根进程已退出也向进程组发送信号。清理错误保留设备租约。原生控制器测试覆盖抗信号后代、正常根进程退出、清理失败及 Python、Bash shebang 参数转发，在 Linux 和 Windows CI 均运行。Windows job 语义遵循 [Job Objects API](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)。
+Linux 和 Windows CI 都运行以下测试，不需要真实设备。
 
-`command_tree.py` 管理各平台命令生命周期，`command-worker.py` 是带启动门的 Windows 入口。租约控制器只启动、等待并停止该管理者，确认清理后才释放。清理期间暂时屏蔽取消处理器，随后恢复。
+- `python plugins/android-device-lock/tests/test-controller.py` 检查参数、等待原因变化、取消回滚、本地清理失败和成功消息顺序。
+- `python plugins/android-device-lock/tests/test-device-lock.py` 通过模拟 adb 验证 CLI、并发抢占与故障恢复。单独让 guard 的 rmdir 失败，确认控制器返回非零、保留恢复令牌且不提前报告成功。测试不覆盖真实设备断电后的持久化。
 
 ## 模拟器配置控制器
 
@@ -84,7 +85,7 @@ Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和
 | --- | --- |
 | qemu-guests | 两平台默认均为 128 端口（20000–20127）。显式更大端口池仍受支持，无数量上限。批量注册、实际 bind 和 nofile 失败、Docker 缓存预设、不重叠出站端口和生命周期租约仍然必要。授权措辞遵循已有请求。 |
 | android-emulator-profile | 移除全局 AVD 锁删除、无条件 ADB 关闭和强制 DISPLAY 回退。单 AVD 启动 guard 保护配置；原生锁需检查。已有或自定义 userdata 调整需要明确擦除许可；新 AVD 在首次数据创建前设置大小。配置不再使用 eval。AVD 名称精确匹配，arm64 作为架构别名。SDK 下载使用临时存储、保留替换工具并遵循已有归属。 |
-| android-device-lock | 单靠原子 mkdir 无法串行化过期接管或令牌读取与删除竞态。设备 guard 现覆盖全部修改和原子元数据发布。随包 JSON 模板通过共享元数据工具渲染明确 JSON 编码的占位值。严格 JSON、类型检查拒绝损坏、不完整、重复键或非有限记录；引号和控制字符经 Python 3 完整往返。未知元数据和中断 guard 保留，超时输出不含令牌。远程删除失败保留恢复令牌，使 release、run 失败，同时不覆盖已有命令失败。固定租约要求有限命令或手动续租，所有参与者使用相同 guard 工具版本。 |
+| android-device-lock | 单靠原子 mkdir 无法串行化过期接管或令牌读取与删除竞态。设备 guard 现覆盖全部修改和原子元数据发布。随包 JSON 模板通过共享元数据工具渲染明确 JSON 编码的占位值。严格 JSON、类型检查拒绝损坏、不完整、重复键或非有限记录；引号和控制字符经 Python 3 完整往返。未知元数据和中断 guard 保留，超时报告最后一次失败原因，不输出令牌。所有参与者使用相同版本的工具。 |
 | diff-sharing | ngrok 缺失或认证失败时，文档所述本地回退现可执行。验证 Python 3 别名，显式绑定回环，支持仅本地预览，取消只清理自有子进程。修正 agent 错误的站点生成器文件名。 |
 | test-report-sharing | 同样修正服务、认证和生命周期；文档中的目录别名现可用。XML 复制创建目标、保留不同路径的同名文件，只统计成功复制。先处理父 HTML 根目录，避免重复复制；输出不能递归收集自身。站点链接嵌套 XML。 |
 | client-ui-best-practices | Kotlin、Swift 示例保留取消并拒绝被取代的完成结果。串行执行器、actor 不会让跨挂起点的整个请求串行化，React 有相同异步顺序要求。明确可移植与客户端路由措辞。 |
