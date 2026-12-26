@@ -1,6 +1,6 @@
 ---
 name: recyclerview-sentinel-viewholder
-description: 在聊天、时间线、信息流或顶部刷新列表中，用户尚未滚动 RecyclerView 却看不到前插的新行，或用户明确要求哨兵行时使用。不得因前插自动滚动或打断用户操作。
+description: Android RecyclerView 停在列表起点时无法看到新插入的顶部条目，或用户明确要求实现 RecyclerView 哨兵行时使用。
 ---
 
 # RecyclerView 哨兵 ViewHolder
