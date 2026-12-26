@@ -84,7 +84,7 @@ Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和
 | diff-sharing | ngrok 缺失或认证失败时，文档所述本地回退现可执行。验证 Python 3 别名，显式绑定回环，支持仅本地预览，取消只清理自有子进程。修正 agent 错误的站点生成器文件名。 |
 | test-report-sharing | 同样修正服务、认证和生命周期；文档中的目录别名现可用。XML 复制创建目标、保留不同路径的同名文件，只统计成功复制。先处理父 HTML 根目录，避免重复复制；输出不能递归收集自身。站点链接嵌套 XML。 |
 | client-ui-best-practices | Kotlin、Swift 示例保留取消并拒绝被取代的完成结果。串行执行器、actor 不会让跨挂起点的整个请求串行化，React 有相同异步顺序要求。明确可移植与客户端路由措辞。 |
-| recyclerview-best-practice | 在 adapter 外按稳定 ID 管理行状态，分别验证行模型映射与绑定行为。导航等一次性操作由视图执行，重绑不重复触发。哨兵改变插入位置，不能保证新行可见。Paging 加载提示用 `LoadStateAdapter`，独立顶部行用 `ConcatAdapter`。流内业务页眉需显式插入，`insertHeaderItem` 添加的页眉会随首页移除。 |
+| recyclerview-best-practice | 在 adapter 外按稳定 ID 管理行状态，分别验证行模型映射与绑定行为。导航等一次性操作由视图执行，重绑不重复触发。使用哨兵时，列表停在起点应能自然看到前插的新行，停在其他位置应保留阅读位置。不因前插自动滚动或打断用户操作。Paging 加载提示用 `LoadStateAdapter`，独立顶部行用 `ConcatAdapter`。流内业务页眉需显式插入，`insertHeaderItem` 添加的页眉会随首页移除。 |
 | kotlin-coding-practices（现已并入 general-coding-practices） | 协程失败转换时显式重新抛出 CancellationException。结构化并发、不可变快照、密封状态变体及小型平台互操作边界仍适用。 |
 | general-coding-practices | 核对通用实践 skill 与文档 agent。README、DEVELOPMENT、AGENTS 权威分工、根因诊断、聚焦验证及隐私规则仍有效，无需为形式删除规则。 |
 

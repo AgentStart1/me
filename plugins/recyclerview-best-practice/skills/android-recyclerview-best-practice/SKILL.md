@@ -80,7 +80,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 - 按布局选择 LayoutManager，自定义实现须经过测试。网格加载页脚用 `SpanSizeLookup` 跨全部列。
 - 仅在条目内容不影响 RecyclerView 尺寸时用 `setHasFixedSize(true)`。只有变化动画引起视觉异常且 payload 无法解决时，才禁用变化动画。
 - 复合页面优先用单个多视图类型 RecyclerView 或 `ConcatAdapter`，避免滚动冲突。嵌套时共享 `RecycledViewPool`，保持子 adapter 稳定，按测量结果设置预取。
-- 前插后新行不可见、锚点跳动或动画异常时，先核对差异计算得到的插入位置。按稳定 ID 比较同一可见条目前后的偏移，检查布局方向、滚动位置和条目高度。
+- 前插后，若列表停在起点却看不到新行，或出现锚点跳动、动画异常，先核对差异计算得到的插入位置。按稳定 ID 比较同一可见条目前后的偏移，检查布局方向、滚动位置和条目高度。
 
 ## 验证
 

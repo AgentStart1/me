@@ -7,7 +7,7 @@
 两项 skill 可分别启用。
 
 - [RecyclerView 列表](skills/android-recyclerview-best-practice/SKILL.md)用于选择 adapter、设计差异更新与绑定，处理行状态、生命周期、分页和性能问题。
-- [前插与哨兵行](skills/recyclerview-sentinel-viewholder/SKILL.md)用于诊断前插可见性、滚动锚定与动画问题，判断是否适合使用哨兵，并处理位置转换与状态恢复。
+- [前插与哨兵行](skills/recyclerview-sentinel-viewholder/SKILL.md)用于解决用户尚未滚动列表却看不到前插新行的问题。保留用户的阅读位置，不因前插自动滚动或打断操作。
 
 ## 使用项目的独立性
 
