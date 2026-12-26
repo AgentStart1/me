@@ -26,13 +26,13 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 
 ## 获取与维护设备租约
 
-- 同一设备的所有项目和状态收集器必须使用相同版本的工具、同一设备端锁路径。默认用 `/data/local/tmp/android-device-test.lock.d`。已有自定义路径必须位于 `/data/local/tmp` 下，不能含父目录跳转。收集器的 `ANDROID_DEVICE_LOCK_PATH` 必须与所有运行器的 `--lock-path` 一致。
+- 同一设备的所有项目和状态收集器必须使用相同版本的工具、同一设备端锁路径。默认用 `/data/local/tmp/android-device-test.lock.d`。已有自定义路径必须位于 `/data/local/tmp` 下，不能含父目录跳转。收集器的 `ANDROID_DEVICE_LOCK_PATH` 必须与所有运行器的 `--lock-path` 一致。切换路径前先结束已有测试，传参时保留空格和特殊字符，不把路径当作代码执行。
 - 工具先确认 adb 可访问设备，再用设备端原子租约目录和 `<lock-path>.guard` 串行化修改。遇到有效租约时轮询等待，只有确认过期才在 guard 内接管。元数据通过重命名发布。续租、释放必须在同一 guard 内核对归属令牌，禁止先检查令牌再无保护地删除。
 - 严格校验[租约元数据](references/manual-lock-lifecycle.md#租约元数据)。元数据缺失、损坏或类型错误时，归属未知。不能通过文本匹配提取令牌或到期时间，也不能根据目录 mtime 推断过期。保留中断的 guard，恢复前确认修改操作均已停止。
 
 ## 执行设备测试
 
-在目标项目目录运行。将 `DEVICE_LOCK_PLUGIN_ROOT` 设为本次会话解析出的插件绝对路径，`ANDROID_SERIAL` 指向目标设备，`--test-name` 标明具体套件或任务。示例假设测试只使用所选设备，且能在 1800 秒内完成并清理。
+优先使用确定性的本地路由、夹具和模拟服务，避免依赖在线地图或外部 API。在目标项目目录运行。将 `DEVICE_LOCK_PLUGIN_ROOT` 设为本次会话解析出的插件绝对路径，`ANDROID_SERIAL` 指向目标设备，`--test-name` 标明具体套件或任务。示例假设测试只使用所选设备，且能在 1800 秒内完成并清理。
 
 ```bash
 "${DEVICE_LOCK_PLUGIN_ROOT:?}/scripts/adb-device-lock.sh" run \
@@ -53,7 +53,7 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 
 ## 只读租约状态
 
-查看设备占用、当前归属、任务或到期时间时，调用 `android_device_lock_status`，从全局侧栏或对话旁打开 **Device Leases**。MCP Apps 不可用时，用 Python 3 运行 `scripts/lock_status.py`，概述 JSON 快照。
+查看设备占用、当前归属、任务或到期时间时，调用 `android_device_lock_status`，从全局侧栏或对话旁打开 **Device Leases**。MCP Apps 不可用时，用 Python 3 运行 `scripts/lock_status.py`，概述 JSON 快照。状态含义和 adb 查找顺序见[面板参考](references/device-leases.md)。
 
 面板和 JSON 收集器按到期时间显示占用状态，未校验全部租约字段。不能据此确认归属、接管或释放锁。到期时锁目录可能仍在。设备离线或元数据不可读时，保留未知或不可用状态。工具结果和 UI 不得泄露归属令牌，也不得编造等待队列。
 
