@@ -318,9 +318,18 @@ def serve(cache, *, git_project=False):
         port = record.get('port') if isinstance(record, dict) else None
         if type(port) is not int or not 1 <= port <= 65535:
             parser.error('Invalid share session.')
-        confirm_session(pointer, port)
-        atomic_json(pointer, {'generation': args.switch_to, 'port': port})
-        confirm_session(pointer, port, args.switch_to)
+        try:
+            confirm_session(pointer, port)
+            atomic_json(pointer, {'generation': args.switch_to, 'port': port})
+        except (OSError, ValueError) as error:
+            raise ValueError(f'Snapshot switch failed before publication. {error}') from error
+        try:
+            confirm_session(pointer, port, args.switch_to)
+        except ValueError as error:
+            raise ValueError(
+                f'Snapshot switch unconfirmed. The pointer was updated to {args.switch_to}. '
+                f'Check the share root URL before reporting the active snapshot. {error}'
+            ) from error
         return
     if args.session is not None:
         parser.error('--session requires --switch-to.')

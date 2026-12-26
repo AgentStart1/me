@@ -36,6 +36,8 @@
 
 本地预览跟随 `current.json`。公开启动器用 `--generation <id>` 选择已核对的快照，每个会话独立维护 `.share-<session>.json`。从同一缓存运行 `start-ngrok.sh --session <session> --switch-to <id>` 可原子切换该会话。HTTP 根重定向到所选快照，只提供该目录的文件。切换后旧页面需从根地址重新打开，旧资源地址不会返回新版内容。
 
+切换前确认失败或指针写入失败时，本次操作未发布新快照。写入后的回环确认失败时，命令返回非零并提示 `Snapshot switch unconfirmed`。此时需重新访问分享根地址，按重定向的快照 ID 确认实际版本，不能假定仍是旧版或自动回滚。
+
 自动使用者读取报告前先解析 `current.json`；摘要报告路径相对于其代次。服务和读取者停止后才清理专用缓存，没有自动保留策略。
 
 更新此流程后运行 `python tests/test-report-snapshots.py`、`python tests/test-report-python.py` 和 `python tests/test-report-launchers.py`。共享进程树约定详见 [验证指南](testing.md#作用域命令管理)。
