@@ -8,7 +8,9 @@
 
 ## 本地预览
 
-需要 Python 3.10+，无需第三方 Python 包。将下方插件目录和项目路径替换为实际绝对路径。收集成功后即可启动服务。
+写入前检查已有服务是否仍在分享输出目录或其上级目录。访问范围超出本次授权或无法确认时，在所有服务根目录之外新建专用目录。与用户指定位置冲突时，先确认替代位置。收集和预览使用相同的 `--output-dir` 或 `REPORT_OUTPUT_DIR`。仅收集时只运行示例中 `&&` 前的命令，使用它打印的快照路径，不启动服务。
+
+需要 Python 3.10+，无需第三方 Python 包。将下方插件目录和项目路径替换为实际绝对路径。以下示例收集已有报告并本地预览。
 
 ```bash
 python /path/to/plugin/scripts/collect-test-results.py --project-dir /path/to/project &&
@@ -29,7 +31,7 @@ Claude agent 路由可用时，`test-report-operator` 协调同一流程。
 
 ## 快照与缓存
 
-每次收集发布包含站点的完整替换快照。重复收集不会重复计数，已删除的源报告不再进入下一快照。链接资源复制到快照，不保留实时链接。目录循环或复制失败时保留旧快照。`generate-report-site.py` 可单独组装旧平面缓存，已有完整快照时直接复用。
+每次收集发布包含站点的完整替换快照。重复收集不会重复计数，已删除的源报告不再进入下一快照。链接资源复制到快照，不保留实时链接。目录循环或复制失败时整次收集中止，保留旧快照，不发布部分结果。`generate-report-site.py` 可单独组装旧平面缓存，已有完整快照时直接复用。
 
 所有命令使用相同的 `--project-dir`，默认当前目录。项目目录决定搜索范围、相对输入路径和默认缓存键，显式相对输出路径按原调用目录解析。输出必须位于被复制的报告之外。
 
@@ -48,6 +50,8 @@ Claude agent 路由可用时，`test-report-operator` 协调同一流程。
 | `PYTHON_COMMAND` | Shell 启动器使用的 Python 3.10+ 可执行文件 | 先 `python3`，后 `python` |
 
 ## 安装与开发
+
+站点索引使用随包的 `templates/report-site.html` 和 `templates/style.css`。
 
 从 [Codex 发行仓库](https://github.com/storytellerF/me.codex) 或 [Claude 发行仓库](https://github.com/storytellerF/me.claude) 安装。维护插件时参阅[源码与打包约定](https://github.com/storytellerF/me/blob/main/DEVELOPMENT.md#可移植源码与客户端生成)。
 
