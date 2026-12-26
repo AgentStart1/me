@@ -22,7 +22,7 @@ python3 scripts/emulator_status.py
 
 ADB 查找依次考虑 `ANDROID_ADB_COMMAND`、PATH、`ANDROID_HOME`、`ANDROID_SDK_ROOT` 和 `~/android-sdk`。常用 ADB 服务环境变量仍可用。调用 ADB 可能启动本地服务。AVD 清单优先使用 `ANDROID_AVD_HOME` 或 `ANDROID_USER_HOME`，回退到 `~/.android/avd`。只读取已有 `.ini`，不执行配置文件或重写配置。
 
-TCP 连接的模拟器通过 Android QEMU 属性识别。离线 TCP 设备无法确认为模拟器。未匹配或离线的模拟器实例会阻止将未知本地 AVD 报告为断开连接。
+TCP 连接的模拟器通过 Android QEMU 属性识别。离线 TCP 设备无法确认为模拟器，不参与以下判断。对未匹配到运行实例的本地 AVD，若 ADB 不可用、设备枚举有警告或已识别的模拟器缺少 AVD 名称，则显示 `unknown`，否则显示 `disconnected`。
 
 ## 从虚拟机访问宿主模拟器
 
