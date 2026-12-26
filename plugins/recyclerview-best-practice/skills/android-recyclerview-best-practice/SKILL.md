@@ -48,7 +48,7 @@ override fun onBindViewHolder(
 
 ## ViewHolder 绑定与回收
 
-- 每种 ViewHolder 保持小巧、职责单一，绑定传入的条目，不缓存位置。尽量在构造时注册一次点击监听器，点击时读当前绑定条目，或检查 `bindingAdapterPosition` 非 `NO_POSITION` 后取条目。
+- ViewHolder 绑定传入的条目，不缓存位置。尽量在构造时注册一次点击监听器，点击时读当前绑定条目，或检查 `bindingAdapterPosition` 非 `NO_POSITION` 后取条目。
 - 完整绑定必须能从任意旧状态重建整行。重置勾选、选中、启用、透明度、进度、图片占位和依赖条目标识的监听器。
 - 重绑时取消或替换旧图片请求和协程，优先用感知生命周期的图片加载器。ViewHolder 不持有 Fragment、Activity、ViewModel 或长生命周期作用域。
 - 在绑定外完成格式化和昂贵计算，预计算到 UI 模型或缓存格式化器。
@@ -79,7 +79,7 @@ viewLifecycleOwner.lifecycleScope.launch {
 
 ## 布局、滚动与性能
 
-- 按布局选择 LayoutManager，自定义实现须经过测试。网格加载页脚用 `SpanSizeLookup` 跨全部列。
+- 自定义 LayoutManager 须经过测试。网格加载页脚用 `SpanSizeLookup` 跨全部列。
 - 仅在条目内容不影响 RecyclerView 尺寸时用 `setHasFixedSize(true)`。只有变化动画引起视觉异常且 payload 无法解决时，才禁用变化动画。
 - 复合页面优先用一个 RecyclerView 承载多个区段，避免滚动冲突。嵌套时共享 `RecycledViewPool`，保持子 adapter 稳定，按测量结果设置预取。
 - 前插后，若列表停在起点却看不到新行，或出现锚点跳动、动画异常，先核对差异计算得到的插入位置。按稳定 ID 比较同一可见条目前后的偏移，检查布局方向、滚动位置和条目高度。
