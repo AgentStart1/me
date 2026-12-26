@@ -1,11 +1,11 @@
 ---
 name: diff-sharing
-description: 用户需要可浏览的 HTML 代码差异报告，或预览、分享分支、PR、提交及工作区变更的 URL 时使用。没有报告、预览或分享请求的普通 Git 查看、代码审查和补丁编辑不触发。
+description: 用户要求为 Git 分支、PR、提交或工作区变更生成可浏览的 HTML 差异报告，或需要预览、分享这些代码差异的 URL 时使用。仅查看 Git 记录、审查代码或编辑补丁时不触发。
 ---
 
 # 代码差异分享
 
-预览或分享测试报告时，若可用，使用 `test-report-sharing`。本 skill 生成差异站点；普通代码查看或审查无需启动报告服务。
+只处理用户请求的 Git 代码差异站点。用户仅要求预览或分享测试报告时，不生成差异报告，也不启动差异站点服务。
 
 ## 使用项目的独立性
 
@@ -21,31 +21,37 @@ description: 用户需要可浏览的 HTML 代码差异报告，或预览、分�
 
 ## 生成与核对
 
-示例从目标仓库运行。`DIFF_PLUGIN_ROOT` 为会话内解析出的插件绝对路径。以下示例只比较已提交历史，按实际需要选择模式和引用。
+每次生成自动创建独立快照。生成、预览和分享使用同一输出根目录（`--output-dir` 或 `REPORT_OUTPUT_DIR`）。确保旧版服务或其他服务无法直接公开输出根目录及其同级暂存目录。更换用户指定位置前先确认。
+
+从目标仓库用绝对路径调用已安装插件的脚本。`DIFF_PLUGIN_ROOT` 仅在本会话中指向插件根目录。
 
 ```bash
 GIT_INCLUDE_UNCOMMITTED=false "${DIFF_PLUGIN_ROOT:?}/scripts/generate-diff-report.sh" \
-  --base-ref main --compare-ref HEAD &&
-"${DIFF_PLUGIN_ROOT:?}/scripts/start-ngrok.sh" --local-only
+  --base-ref main --compare-ref HEAD
 ```
 
-- 生成命令已经组装并发布完整静态站点。失败时保留旧快照，不能把旧报告当成本次结果。`generate-diff-site.sh` 用于单独组装旧平面缓存或复用完整站点，无需每次重复执行。
-- 检查本次快照的 `diff/stats.json`，核对基准、比较目标、变更文件数和增删行数。历史比较不得混入工作区内容。
-- `difftastic_status` 为 `ready` 时默认使用 Difftastic，保留 Git diff 选项。缺少 `difft` 或渲染失败时默认使用 Git diff，明确说明原因，不自动安装。
-- 保留 Difftastic 的行内和并排布局切换、新旧源码上下文及变更结构片段的强调显示。
-- 返回实际可用的公开或本地 URL、比较范围、默认渲染器、差异统计和警告。
+- 生成命令一次发布完整站点。失败时不启动服务，也不把保留的旧快照当作本次结果。
+- 按命令打印的快照路径检查 `diff/stats.json`，核对基准、目标、变更文件数和增删行数。历史比较不得混入工作区内容。
+- `difftastic_status` 为 `ready` 时默认用 Difftastic，保留 Git diff 选项。缺少 `difft` 或渲染失败时回退到 Git diff，说明原因，不自动安装。修改渲染时保留[页面布局和上下文](references/report-runtime.md#差异展示)。
+- 返回本次快照的 `diff/index.html` 路径、比较范围、默认渲染器、差异统计和警告。
 
 ## 预览与公开分享
 
-- 从已安装插件根目录定位脚本，在目标项目中用绝对路径调用。预览或受众不明确时必须传 `--local-only`，只在 `127.0.0.1` 提供站点。
-- 只有用户要求公开分享时才省略 `--local-only` 并使用 ngrok。仅有已保存凭据不构成授权。公开前检查专用输出目录中的所有内容，包括旧快照。如果混有未获准分享的内容，改用干净的专用输出目录重新生成。
-- 公开隧道需要通过 `NGROK_AUTHTOKEN` 或已保存的配置提供有效凭据。ngrok 缺失、无法启动或认证失败时，确认回环服务仍可用，说明原因并返回实际本地 URL。不自动安装 ngrok，不声称支持匿名免费访问。
-- URL 使用期间保持启动器运行。停止时只清理本次启动的服务和隧道，保留已有服务。只有服务和读取者都已结束，才能清理专用报告缓存。
+仅生成时不启动服务。用户需要预览或分享时，先核对本次快照。本地预览或受众不明确时必须传 `--local-only`，只在 `127.0.0.1` 提供站点。
+
+```bash
+"${DIFF_PLUGIN_ROOT:?}/scripts/start-ngrok.sh" --local-only
+```
+
+- 本地预览在每次生成成功后自动切换。旧平面缓存先用 `generate-diff-site.sh` 生成快照。
+- 只有用户明确要求公开时，核对本次快照的全部内容及授权范围，再将上例的 `--local-only` 换成 `--generation <id>`。从本次命令打印的 `generations/<id>/` 路径取 ID。保存凭据不构成授权。
+- 已有公开分享时，从同一输出目录运行上例命令，将 `--local-only` 换成 `--session <session> --switch-to <id>`。使用启动器打印的 `Share session`，仅在新快照完成、核对并获准公开后切换。仅本地生成时不切换公开分享。
+- 若提示 `Snapshot switch unconfirmed`，指针已写入，先重新访问分享根地址，核对重定向的快照 ID。无法核实时报告切换结果未确认，不假定仍是旧版，也不自动回滚。
+- 公开隧道需要通过 `NGROK_AUTHTOKEN` 或已保存的配置提供有效凭据。ngrok 缺失、无法启动或认证失败时，说明原因并确认回环服务仍可用。不自动安装 ngrok，不声称支持匿名免费访问。
+- 核实页面对应本次快照后返回服务根 URL，回退时返回本地地址。使用期间保持启动器运行。停止时只清理本次启动的服务和隧道，保留已有服务。只有服务和读取者都已结束，才能清理专用报告缓存。
 
 ## 运行时与配置
 
-按生成命令打印的路径核对本次快照。读取当前发布版本时，用输出目录下 `current.json` 的 `generation` 定位 `generations/<id>/`。
+查看当前版本时，按输出目录中 `current.json` 的 `generation` 定位 `generations/<id>/`。`generate-diff-site.sh` 可单独组装旧平面缓存或复用完整站点，无需重复执行。
 
-所有入口使用 Python 3.10+ 标准库，无需 GNU 文本工具或 jq。每个 Bash 入口都有同名 `.py`，可直接通过 Python 调用。显式相对 `--output-dir` 和 `REPORT_OUTPUT_DIR` 均以原调用目录解析，不改变调用者工作目录。解释器、端口和缓存默认值见 [README 配置表](../../README.md#配置)。
-
-差异页和结构化内容使用随包的 `templates/diff-report.html`、`templates/diff-report.css` 和 `templates/difftastic-content.html`。
+各 Bash 入口均可换用同名 `.py`。Python 3.10+ 脚本使用标准库，无需 GNU 文本工具或 jq。相对 `--output-dir` 和 `REPORT_OUTPUT_DIR` 均以原调用目录解析，不改变工作目录。解释器、端口和缓存默认值见[运行配置](references/report-runtime.md#配置)。

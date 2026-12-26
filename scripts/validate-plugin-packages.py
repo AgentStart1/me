@@ -44,6 +44,10 @@ def validate(client, output):
             assert re.fullmatch(r'[a-z][a-z0-9]*(?:\.[a-z][a-z0-9-]*)+', namespace)
         source = path.parent
         generated = output / 'plugins' / source.name
+        if source.name in builder.REPORT_PLUGINS:
+            runtime = generated / 'scripts/report_runtime.py'
+            assert runtime.is_file() and not runtime.is_symlink(), f'missing standalone runtime: {runtime}'
+            assert runtime.read_bytes() == (ROOT / builder.REPORT_RUNTIME).read_bytes(), f'changed runtime: {runtime}'
         manifest = json.loads((generated / f'.{client}-plugin/plugin.json').read_text(encoding="utf-8"))
         expected = {k: v for k, v in portable.items() if k in builder.CORE}
         expected.update({k: v for k, v in portable['extensions'][builder.NAMESPACES[client]].items() if k != 'skillFrontmatter'})

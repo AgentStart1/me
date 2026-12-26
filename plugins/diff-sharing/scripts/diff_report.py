@@ -7,13 +7,23 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from datetime import datetime
 from functools import partial
 from dataclasses import dataclass
-from report_runtime import find_tool, output_parser, render, timestamp, tool_command, write_json, report_snapshot, ensure_site
 
-TEMPLATES = Path(__file__).resolve().parent.parent / 'templates'
+PLUGIN = Path(__file__).resolve().parents[1]
+# Only portable sources have plugin.json. Distributions import the adjacent copy.
+if (PLUGIN / 'plugin.json').is_file():
+    sys.path.insert(0, str(PLUGIN.parents[1] / 'scripts/report-sharing'))
+
+from report_runtime import (
+    run_cli, serve, find_tool, output_parser, render, timestamp, tool_command, write_json,
+    report_snapshot, ensure_site,
+)
+
+TEMPLATES = PLUGIN / 'templates'
 
 
 def git_query(project, *args):

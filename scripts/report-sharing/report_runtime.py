@@ -6,6 +6,7 @@ import tempfile
 import uuid
 import re
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -59,10 +60,14 @@ def current_generation(output):
         return output
     record = json.loads(pointer.read_text(encoding='utf-8'))
     generation = record.get('generation') if isinstance(record, dict) else None
+    return snapshot_path(output, generation)
+
+
+def snapshot_path(output, generation):
     if not isinstance(generation, str) or not re.fullmatch('[a-f0-9]{32}', generation):
         raise ValueError('Invalid report snapshot pointer')
     result = output / 'generations' / generation
-    if not result.is_dir():
+    if not result.is_dir() or result.resolve() != output.resolve() / 'generations' / generation:
         raise ValueError('Published report snapshot is missing')
     return result
 
@@ -83,7 +88,7 @@ def atomic_json(path, value):
 def report_snapshot(output):
     """Build privately, then publish one complete generation with an atomic pointer.
 
-    Existing generations are retained so open pages and pinned URLs keep their assets.
+    Existing generations are retained on disk for local readers.
     Yield (staging_path, published_path); the published path is valid after success.
     Failed builds never change the current pointer. Last completed publication wins.
     """
@@ -201,34 +206,148 @@ def running_server(port, handler):
                 worker.join()
 
 
+def complete_snapshot(output, generation):
+    site = snapshot_path(output, generation)
+    index = site / 'index.html'
+    if not index.is_file() or index.resolve() != site.resolve() / 'index.html':
+        raise ValueError('Missing report index. Generate the site first.')
+    return site
+
+
+@contextmanager
+def selection(output, generation, port):
+    if generation is None:
+        yield output / 'current.json'
+        return
+    session = uuid.uuid4().hex
+    pointer = output / f'.share-{session}.json'
+    try:
+        atomic_json(pointer, {'generation': generation, 'port': port})
+        print(f'Share session: {session}', flush=True)
+        yield pointer
+    finally:
+        pointer.unlink(missing_ok=True)
+
+
+def confirm_session(pointer, port, expected=None):
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        connection.request('HEAD', '/')
+        response = connection.getresponse()
+        if response.status != 302 or response.getheader('X-Report-Session') != session_tag(pointer):
+            raise ValueError('Share session is no longer running.')
+        if expected and response.getheader('Location') != f'/generations/{expected}/index.html':
+            raise ValueError('Could not confirm snapshot switch.')
+    except (OSError, http.client.HTTPException) as error:
+        raise ValueError('Cannot reach the share session.') from error
+    finally:
+        connection.close()
+
+
+def session_tag(pointer):
+    return hashlib.sha256(pointer.name.encode()).hexdigest()
+
+
+class SnapshotHandler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args, pointer, **kwargs):
+        self.pointer = pointer
+        super().__init__(*args, directory=str(pointer.parent), **kwargs)
+
+    def list_directory(self, path):
+        self.send_error(404)
+
+    def send_head(self):
+        # Resolve once per GET or HEAD. Never serve the cache itself.
+        try:
+            record = json.loads(self.pointer.read_text(encoding='utf-8'))
+            site = complete_snapshot(self.pointer.parent, record['generation'])
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            self.send_error(503)
+            return
+        prefix = f'/generations/{site.name}/'
+        if self.path.split('?', 1)[0] in ('/', '/index.html'):
+            self.send_response(302)
+            self.send_header('X-Report-Session', session_tag(self.pointer))
+            self.send_header('Location', prefix + 'index.html')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return
+        if not self.path.startswith(prefix):
+            self.send_error(404)
+            return
+        self.directory = str(site)
+        self.prefix = prefix
+        target = Path(self.translate_path(self.path))
+        try:
+            if not target.resolve().is_relative_to(site.resolve()):
+                raise ValueError
+            if target.is_dir():
+                for name in ('index.html', 'index.htm'):
+                    if not (target / name).resolve().is_relative_to(site.resolve()):
+                        raise ValueError
+        except (ValueError, OSError, RuntimeError):
+            self.send_error(404)
+            return
+        return super().send_head()
+
+    def translate_path(self, path):
+        return super().translate_path(path[len(self.prefix) - 1:])
+
+
 def serve(cache, *, git_project=False):
-    """Own the loopback server and optional tunnel until cancellation or tunnel exit."""
+    '''Own the loopback server and optional tunnel until cancellation or tunnel exit.'''
     parser = output_parser(cache, 'Serve a report on loopback, optionally through ngrok.', git_project=git_project)
     parser.add_argument('--port', type=int, default=os.environ.get('NGROK_PORT', '8080'))
-    parser.add_argument('--local-only', action='store_true')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--local-only', action='store_true', help='Follow completed local snapshots.')
+    mode.add_argument('--generation', help='Start sharing this reviewed snapshot through ngrok.')
+    mode.add_argument('--switch-to', help='Select a reviewed snapshot for an existing share session.')
+    parser.add_argument('--session', help='Session ID printed by the launcher. Required with --switch-to.')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error('Port must be an integer from 1 to 65535.')
-    if not (current_generation(args.output_dir) / 'index.html').is_file():
-        parser.error('Report site missing; generate the site first.')
-    class SnapshotHandler(http.server.SimpleHTTPRequestHandler):
-        def do_GET(self):
-            if self.path.split('?', 1)[0] in ('/', '/index.html'):
-                generation = current_generation(args.output_dir)
-                if generation != args.output_dir:
-                    self.send_response(302)
-                    self.send_header('Location', '/' + generation.relative_to(args.output_dir).as_posix() + '/index.html')
-                    self.send_header('Cache-Control', 'no-store')
-                    self.end_headers()
-                    return
-            super().do_GET()
-    handler = functools.partial(SnapshotHandler, directory=str(args.output_dir.resolve()))
+    output = args.output_dir
+    if args.switch_to is not None:
+        if not re.fullmatch('[a-f0-9]{32}', args.session or ''):
+            parser.error('Provide --session with the share session ID.')
+        pointer = output / f'.share-{args.session}.json'
+        if not pointer.is_file():
+            parser.error('Unknown share session.')
+        complete_snapshot(output, args.switch_to)
+        record = json.loads(pointer.read_text(encoding='utf-8'))
+        port = record.get('port') if isinstance(record, dict) else None
+        if type(port) is not int or not 1 <= port <= 65535:
+            parser.error('Invalid share session.')
+        try:
+            confirm_session(pointer, port)
+            atomic_json(pointer, {'generation': args.switch_to, 'port': port})
+        except (OSError, ValueError) as error:
+            raise ValueError(f'Snapshot switch failed before publication. {error}') from error
+        try:
+            confirm_session(pointer, port, args.switch_to)
+        except ValueError as error:
+            raise ValueError(
+                f'Snapshot switch unconfirmed. The pointer was updated to {args.switch_to}. '
+                f'Check the share root URL before reporting the active snapshot. {error}'
+            ) from error
+        return
+    if args.session is not None:
+        parser.error('--session requires --switch-to.')
+    if args.local_only:
+        site = current_generation(output)
+        if site == output:
+            parser.error('Generate the report site before previewing a flat cache.')
+        complete_snapshot(output, site.name)
+    else:
+        complete_snapshot(output, args.generation)
+
     tunnel = None
     previous = {}
     def stop(signum, _frame):
         raise SystemExit(128 + signum)
     tree = CommandTree()
-    with running_server(args.port, handler) as worker:
+    with selection(output, args.generation, args.port) as pointer, running_server(
+            args.port, functools.partial(SnapshotHandler, pointer=pointer)) as worker:
         try:
             signals = (signal.SIGINT, signal.SIGTERM)
             if os.name == 'nt':

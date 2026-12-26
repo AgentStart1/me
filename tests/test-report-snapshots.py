@@ -40,6 +40,34 @@ class SnapshotTests(unittest.TestCase):
             self.assertNotEqual(runtime.current_generation(output), first)
             self.assertEqual((first / 'index.html').read_text(), 'first')
 
+    def test_switch_distinguishes_failure_from_unconfirmed_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            session = 'a' * 32
+            pointer = output / f'.share-{session}.json'
+            old, new = '1' * 32, '2' * 32
+            for generation in (old, new):
+                site = output / 'generations' / generation
+                site.mkdir(parents=True)
+                (site / 'index.html').write_text(generation)
+            argv = ['start-ngrok', '--output-dir', directory, '--port', '8080',
+                    '--session', session, '--switch-to', new]
+            for stage, expected, message in (
+                ('before', old, 'switch failed before publication'),
+                ('write', old, 'switch failed before publication'),
+                ('after', new, 'switch unconfirmed.*Check the share root URL'),
+            ):
+                runtime.atomic_json(pointer, {'generation': old, 'port': 8080})
+                timeout = ValueError('Cannot reach the share session.')
+                checks = [timeout] if stage == 'before' else [None, timeout]
+                with self.subTest(stage=stage), patch.object(sys, 'argv', argv), \
+                        patch.object(runtime, 'confirm_session', side_effect=checks), \
+                        (patch.object(runtime, 'atomic_json', side_effect=OSError('write failed'))
+                         if stage == 'write' else nullcontext()):
+                    with self.assertRaisesRegex(SystemExit, message):
+                        runtime.run_cli(lambda: runtime.serve('reports'))
+                    self.assertEqual(json.loads(pointer.read_text())['generation'], expected)
+
     def test_overlapping_builds_publish_complete_generations(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'output'
