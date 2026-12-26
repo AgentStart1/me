@@ -42,19 +42,17 @@ python "${EMULATOR_PLUGIN_ROOT:?}/scripts/start-avd.py" "${AVD_PROFILE:?}"
 
 ### 按需安装与创建
 
-以下命令按需单独执行。两者都会调用 `accept-sdk-licenses.sh`。创建入口会先检查并按需安装系统镜像，再按精确名称判断是否创建 AVD。
+以下安装与创建命令按需分别执行，两者都会调用 `accept-sdk-licenses.sh`。创建入口会先检查并按需安装系统镜像，再按精确名称判断是否创建 AVD。
 
 ```bash
-# 只在需要安装或更新 SDK 工具时运行
 ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}" "${EMULATOR_PLUGIN_ROOT:?}/scripts/install-sdk.sh"
 ```
 
 ```bash
-# 只在需要创建时运行，使用与启动步骤相同的配置
 "${EMULATOR_PLUGIN_ROOT:?}/scripts/create-avd.sh" "${AVD_PROFILE:?}"
 ```
 
-安装与创建应指向同一 SDK。创建前核对[系统镜像与 ABI 约束](references/profile-controller.md#配置文件与架构)。
+安装与创建应指向同一 SDK，创建与启动使用同一配置。创建前核对[系统镜像与 ABI 约束](references/profile-controller.md#配置文件与架构)。
 
 根据[官方命令行参考](https://developer.android.com/studio/run/emulator-commandline)核对已安装工具的选项。日常管理可使用当前可用的 Android CLI；随包脚本实现显式配置文件流程。不要假定参数可以原样用于其他启动器。
 
