@@ -14,7 +14,7 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 - 从本文件 `<plugin-root>/skills/android-device-lock/SKILL.md` 定位已安装插件根目录，用绝对路径调用随包工具。不要假定项目含有 `plugins/` 目录。
 - 不将锁辅助工具复制、内置、生成或重新实现在目标项目中。不要仅为使用插件就添加锁依赖、测试包装器、构建修改、CI 配置或项目文档。项目集成需要用户另行明确要求。
 - 归属令牌文件和临时编排放在项目外的系统临时目录。`project_dir` 和 `test_name` 只标识租约归属，不配置项目，也不选择独立的锁。
-- 找不到已安装辅助工具时，报告插件资源不可用，不向项目复制或自行替代实现。
+- 找不到随包工具时，报告插件资源不可用，不自行替代。
 
 ## 选择操作方式
 
@@ -53,7 +53,7 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 
 ## 只读租约状态
 
-查看设备占用、当前归属、任务或到期时间时，调用 `android_device_lock_status`，从全局侧栏或对话旁打开 **Device Leases**。观察无需获取或释放锁。MCP Apps 不可用时，用 Python 3 运行 `scripts/lock_status.py`，概述 JSON 快照。
+查看设备占用、当前归属、任务或到期时间时，调用 `android_device_lock_status`，从全局侧栏或对话旁打开 **Device Leases**。MCP Apps 不可用时，用 Python 3 运行 `scripts/lock_status.py`，概述 JSON 快照。
 
 面板和 JSON 收集器按到期时间显示占用状态，未校验全部租约字段。不能据此确认归属、接管或释放锁。到期时锁目录可能仍在。设备离线或元数据不可读时，保留未知或不可用状态。工具结果和 UI 不得泄露归属令牌，也不得编造等待队列。
 
