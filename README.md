@@ -24,7 +24,7 @@
 
 两个分享插件支持本地浏览和可选的 ngrok 分享。QEMU 支持 Linux KVM、Windows WHPX 和 TCG。普通 Linux 主机可直接使用 Docker。虚拟机访问宿主 Android 模拟器时，见[模拟器网络说明](plugins/android-emulator-profile/README.md#从虚拟机访问宿主模拟器)。
 
-原 Kotlin 插件用户可查看 [Kotlin 指引迁移说明](plugins/general-coding-practices/README.md#代码设计指引)。
+旧 Kotlin 插件的迁移步骤见 [Codex 安装说明](https://github.com/storytellerF/me.codex#从-kotlin-编码实践迁移)或 [Claude Code 安装说明](https://github.com/storytellerF/me.claude#从-kotlin-编码实践迁移)。
 
 ## 反馈与贡献
 

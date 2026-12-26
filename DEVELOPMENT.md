@@ -34,7 +34,7 @@ python scripts/validate-plugin-packages.py --client claude "$package_output/me.c
 | CI、Shell、跨平台测试夹具和设备控制器 | [验证与持续集成](docs/testing.md) |
 | QEMU 测试环境、端口池、VM 生命周期及原生验收 | [QEMU 开发指南](plugins/qemu-guests/DEVELOPMENT.md) |
 | 文档与 AI 工作规则 | [项目文档与规则](plugins/general-coding-practices/skills/project-docs-and-rules/SKILL.md) · [仓库维护规则](AGENTS.md) |
-| 跨语言代码设计与 Kotlin 参考 | [代码设计指引](plugins/general-coding-practices/README.md#代码设计指引) |
+| 跨语言代码设计与 Kotlin 参考 | [代码设计指引](plugins/general-coding-practices/skills/code-design-rules/SKILL.md) |
 
 ## Shell 边界回归测试
 

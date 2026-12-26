@@ -2,8 +2,7 @@
 
 ## 原生机制与执行上下文
 
-- 优先使用 `coroutineScope`、`supervisorScope`、`withContext`、`Flow`、`Channel`、`Mutex`、`Semaphore`、`StateFlow` 和 `SharedFlow` 等协程 API。
-- 新设计避免围绕原始 `Thread`、`thread`、`Runnable`、`HandlerThread`、`Executor`、`ExecutorService`、`Future` 或直接管理 Java 线程池展开。隔离必要的 Java 互操作，明确取消和关闭行为。
+- 新设计优先使用 Kotlin 协程，避免围绕原始 `Thread`、`thread`、`Runnable`、`HandlerThread`、`Executor`、`ExecutorService`、`Future` 或直接管理 Java 线程池展开。隔离必要的 Java 互操作，明确取消和关闭行为。
 - 使用 `delay`，而非 `Thread.sleep`。无法避免的阻塞 I/O 放到适当的调度器；计算任务使用适合 CPU 工作的调度器。
 - 仅切换调度器并不能让任意阻塞调用支持取消。
 - 将 `runBlocking` 限制在小型同步边界，例如 CLI 入口、旧系统集成或无法使用协程测试 API 的测试。说明为什么难以使用挂起接口。
@@ -42,12 +41,10 @@ sealed interface LoadState<out T> {
 
 结果必须非空时使用 `Success<Result>`；仅当不存在结果也是合法成功时，才使用 `Success<Result?>`。通过已有状态管理者（例如 `StateFlow`）发布快照，不修改已发布快照背后的对象。
 
-若多个请求会相互取代，可让 `Loading` 携带请求标识，或在状态管理者中保存标识。更新 `StateFlow` 前先核对标识。
-
 ## 并发安全
 
 - 协程路径中避免 `synchronized`、监视器锁、`wait`/`notify`/`notifyAll` 和 `ReentrantLock`。优先采用明确的状态归属、actor、不可变快照、`Mutex.withLock` 或 channel。状态更新锁内避免执行可挂起的 I/O。
-- 生命周期作用域限定任务存活时间，但不能阻止旧请求在新请求之后发布结果。在状态管理者提交结果时检查请求标识或代次。
+- 生命周期作用域只限定任务存活时间，无法阻止旧结果覆盖新状态。请求会互相取代时，可把请求标识或代次保存在 `Loading` 或状态管理者中，状态管理者必须在提交结果（如更新 `StateFlow`）前核对。
 
 ## 接口文档与验证
 
@@ -109,7 +106,7 @@ class ResourceReader(
 - 检查通过后若关闭与启动并发，调用方可能取得已取消的句柄。读取任务成功完成即提交结果，已完成的句柄在关闭后仍可取值。读取开始后，取消等待者不会自动停止读取，调用方可以通过返回句柄的 `cancel()` 取消该次读取。
 - 即使从未初始化或初始化失败，也要在使用结束时调用 `reader.close()`。它可以重复调用，只取消读取器自己的任务。父作用域仍可运行，父作用域取消也会向下传播。
 - Android 中，若读取器归 Activity 所有，可在 [`Activity.onDestroy()`](https://developer.android.com/reference/android/app/Activity#onDestroy()) 直接调用 `reader.close()`，无需启动协程或阻塞主线程。需要确认清理结束时，再从读取器作用域外的有效协程调用 `reader.awaitClosed()`。
-- 即使没有人调用 [`join()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-job/join.html) 或等待者被取消，子任务仍会完成清理。`source` 由外部管理。
+- 即使没有人调用 [`join()`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-job/join.html) 或等待者被取消，子任务仍会完成清理。
 
 由所有者提供线程安全、快速且不抛异常的 `reportFailure`。共享初始化和每次读取各自报告非取消失败，包括清理失败，无需有人等待。初始化等待句柄不重复报告。
 
