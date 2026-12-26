@@ -1,6 +1,6 @@
 # 普通 Linux 容器中的 QEMU Docker
 
-镜像还包含 pycdlib，用于创建并发工作客户机的无人值守介质，以及 Tesseract，用于 macOS Recovery 交接。使用插件 README 的工作客户机 JSON 配置和按需管理命令。在保持运行的容器内执行启动、查询和停机，容器退出会终止其中的 QEMU。各工作客户机 `state_dir` 放在持久存储上，在同一容器内分配不同宿主 SSH 端口。已有 Alpine 卷和存储覆盖值不变，让后端磁盘在插件重命名后继续保留。
+镜像还包含 pycdlib，用于创建并发工作客户机的无人值守介质，以及 Tesseract，用于 macOS Recovery 交接。使用[工作客户机安装与连接](../skills/qemu-guests/references/installation.md)中的 JSON 配置和按需管理命令。在保持运行的容器内执行启动、查询和停机，容器退出会终止其中的 QEMU。各工作客户机 `state_dir` 放在持久存储上，在同一容器内分配不同宿主 SSH 端口。已有 Alpine 卷和存储覆盖值不变，让后端磁盘在插件重命名后继续保留。
 
 从插件根目录构建：
 

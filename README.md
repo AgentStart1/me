@@ -15,14 +15,14 @@
 | --- | --- |
 | 准备 Android SDK 和模拟器，查看状态或屏幕 | [Android 模拟器配置](plugins/android-emulator-profile/README.md) |
 | 在共享 Android 设备上串行运行测试，查看租约 | [Android 设备锁](plugins/android-device-lock/README.md) |
-| 运行带 Appium 的工作虚拟机，或准备持久 Alpine Docker 后端 | [QEMU 客户机](plugins/qemu-guests/README.md) |
+| 运行桌面或跨环境测试、准备 Docker 后端，查看虚拟机状态和屏幕 | [QEMU 客户机](plugins/qemu-guests/README.md) |
 | 实现 Android 列表状态、回收与分页 | [RecyclerView 指引](plugins/recyclerview-best-practice/README.md) |
 | 管理客户端 UI 状态、异步行为和生命周期 | [客户端 UI 指引](plugins/client-ui-best-practices/README.md) |
 | 查阅代码设计、协作和项目文档规则 | [通用编码实践](plugins/general-coding-practices/README.md) |
 | 从已有测试结果生成浏览报告 | [测试报告分享](plugins/test-report-sharing/README.md) |
 | 查看工作区、分支或提交的代码差异 | [代码差异分享](plugins/diff-sharing/README.md) |
 
-两个分享插件支持本地浏览和可选的 ngrok 分享。QEMU 支持 Linux KVM、Windows WHPX 和 TCG。普通 Linux 主机可直接使用 Docker。虚拟机访问宿主 Android 模拟器时，见[模拟器网络说明](plugins/android-emulator-profile/README.md#从虚拟机访问宿主模拟器)。
+两个分享插件支持本地浏览和可选的 ngrok 分享。QEMU 支持 Linux KVM、Windows WHPX 和 TCG。普通 Linux 主机可直接使用 Docker。虚拟机访问宿主 Android 模拟器时，见[模拟器网络说明](plugins/android-emulator-profile/skills/android-emulator-profile/references/status-and-network.md#从虚拟机访问宿主模拟器)。
 
 旧 Kotlin 插件的迁移步骤见 [Codex 安装说明](https://github.com/storytellerF/me.codex#从-kotlin-编码实践迁移)或 [Claude Code 安装说明](https://github.com/storytellerF/me.claude#从-kotlin-编码实践迁移)。
 
