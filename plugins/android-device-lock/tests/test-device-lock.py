@@ -193,6 +193,16 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.assertTrue((self.root / 'device/test.lock.d.guard').is_dir())
         self.assertEqual(self.read('owner.token'), before)
 
+    def test_guard_failure_does_not_hide_lease_deletion_failure(self):
+        self.command('acquire')
+        result = self.command('release', env={'FAIL_REMOTE_RM': '1', 'FAIL_GUARD_RMDIR': '1'}, status=2)
+        self.assertIn('Failed to delete Android device lock', result.stderr)
+        self.assertIn('Failed to remove mutation guard', result.stderr)
+        self.assertNotIn('Released Android device lock', result.stderr)
+        token = self.read('owner.token').strip()
+        self.assertIn(token, self.read('device/test.lock.d/lock.json'))
+        self.assertNotIn(token, result.stdout + result.stderr)
+
     def test_failed_renew_guard_cleanup_does_not_report_success(self):
         self.command('acquire')
         result = self.command('renew', extra='--max-timeout-seconds 123',

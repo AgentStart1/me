@@ -113,11 +113,26 @@ class Controller:
             if self.exists(guard, "mutation guard"):
                 raise LeaseError("Mutation guard exists")
             raise LeaseError("ADB failed to create mutation guard. Guard absent on recheck")
+        failure = None
         try:
             yield
+        except (LeaseError, Cancelled) as error:
+            failure = error
+            raise
         finally:
-            if self.shell("rmdir " + shlex.quote(guard)).returncode:
-                raise LeaseError("Failed to remove mutation guard via ADB. Inspect before recovery", 2)
+            try:
+                removed = self.shell("rmdir " + shlex.quote(guard)).returncode == 0
+            except LeaseError:
+                removed = False
+            if not removed:
+                message = "Failed to remove mutation guard via ADB. Inspect before recovery"
+                # Preserve cancellation, but never retry acquisition after uncertain cleanup.
+                if isinstance(failure, Cancelled):
+                    print(message, file=sys.stderr)
+                elif failure is not None:
+                    raise LeaseError(f"{failure}. {message}", 2) from failure
+                else:
+                    raise LeaseError(message, 2)
 
     def publish(self, record):
         metadata.validate(record)

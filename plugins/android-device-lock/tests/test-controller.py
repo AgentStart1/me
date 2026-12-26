@@ -122,6 +122,19 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in shell.call_args_list[-2:]],
                                  ["rm -rf " + controller.path, "rmdir " + controller.path + ".guard"])
 
+    def test_guard_cleanup_failure_preserves_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            created = subprocess.CompletedProcess([], 0)
+            failed = subprocess.CompletedProcess([], 1)
+            with patch.object(controller, "shell", side_effect=[created, failed]), \
+                    patch.object(sys, "stderr", io.StringIO()) as output:
+                with self.assertRaises(module.Cancelled) as error:
+                    with controller.guard():
+                        raise module.Cancelled(signal.SIGINT)
+                self.assertEqual(error.exception.status, 128 + signal.SIGINT)
+                self.assertIn("Failed to remove mutation guard", output.getvalue())
+
     def test_python_shebang_preserves_arguments(self):
         with tempfile.TemporaryDirectory(prefix="lease script ") as directory:
             entry = Path(directory) / "python-entry"
