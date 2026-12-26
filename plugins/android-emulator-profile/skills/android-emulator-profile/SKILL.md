@@ -1,6 +1,6 @@
 ---
 name: android-emulator-profile
-description: Android 运行或测试需要准备、启动模拟器，配置 AVD 或 SDK 前提条件，或查看模拟器状态与屏幕预览时使用。在内部选择已有设备和配置，不因编辑 Android 代码就创建模拟器。
+description: 准备、配置或启动 Android 模拟器，安装模拟器所需的 SDK 和系统镜像，查看模拟器状态与屏幕预览，或配置虚拟机访问宿主模拟器时使用。
 ---
 
 # Android 模拟器配置
