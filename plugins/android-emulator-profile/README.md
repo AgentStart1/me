@@ -22,7 +22,7 @@ SDK 和 AVD 准备留在操作者环境。使用插件的项目保留标准 Andr
 
 创建和安装入口会调用 `scripts/accept-sdk-licenses.sh` 接受 SDK 许可，创建时可能下载系统镜像。不要用它们查询状态。手机、平板、桌面、TV 和手表的随包配置见[配置与控制器](skills/android-emulator-profile/references/profile-controller.md)。
 
-启动器可能更新 AVD 的 `config.ini`。调整已有或自定义 userdata 大小需要显式擦除许可，不能作为默认操作。启动冲突或中断时，先[检查锁与进程归属](skills/android-emulator-profile/references/profile-controller.md#启动保护与恢复)，不要删除原生锁。
+启动器可能更新 AVD 的 `config.ini`。使用自定义路径时，先[核对名称与目录](skills/android-emulator-profile/SKILL.md#启动已有-avd)。调整已有或自定义 userdata 大小需要显式擦除许可，不能作为默认操作。启动冲突或中断时，先[检查锁与进程归属](skills/android-emulator-profile/references/profile-controller.md#启动保护与恢复)，不要删除原生锁。
 
 普通设备管理请参考当前 [Android CLI 指引](https://developer.android.com/studio/run/emulator-commandline)。随包脚本继续用于配置文件流程；核对已安装模拟器的参数，不假定每个 SDK 版本都支持相同选项。
 

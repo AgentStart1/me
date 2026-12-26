@@ -28,16 +28,17 @@ description: Android 运行或测试需要准备、启动模拟器，配置 AVD 
 
 ### 启动已有 AVD
 
-以下 Bash 示例中的 `EMULATOR_PLUGIN_ROOT` 是从当前 skill 解析出的安装根目录，`AVD_PROFILE` 是已核对的配置文件绝对路径。两者只用于当前会话。启动前核对[配置映射、数据保护和中断恢复](references/profile-controller.md)。
+在当前会话中将 `EMULATOR_PLUGIN_ROOT` 设为已安装插件根目录，`AVD_PROFILE` 设为已核对的配置文件绝对路径。启动前检查[配置映射](references/profile-controller.md#工具与参数)，确认以下条件。
+
+- 指定 `AVDMANAGER_VALUE_path` 时，确认它与当前环境下 `AVD_NAME` 注册的目录一致。启动器按路径加锁和更新配置，按名称启动模拟器。目录不符或无法确认时停止。
+- 调整已有或自定义 userdata 大小（`EMULATOR_ALLOW_DATA_WIPE=true`）和直接请求擦除（`EMULATOR_FLAG_wipe_data=true`）都需要该 AVD 的明确擦除授权。未经授权不得启用任一选项。分区初始设置和触发条件见[数据保护](references/profile-controller.md#数据保护)。
+- 启动 guard 或原生锁有冲突、归属不明时不得启动。保留中断的 guard，不删除原生锁。按[启动保护与恢复](references/profile-controller.md#启动保护与恢复)核对占用，只停止自有模拟器进程。
 
 ```bash
 python "${EMULATOR_PLUGIN_ROOT:?}/scripts/start-avd.py" "${AVD_PROFILE:?}"
 ```
 
-也可以使用 `scripts/start-avd.sh` 兼容入口。启动器会等待模拟器进程退出。保持启动会话运行，在另一会话核实就绪。
-
-- 新 AVD 在首次生成 userdata 镜像前设置分区大小，保留 SDK 默认的 `disk.dataPartition.path=<temp>`。调整已有或自定义 userdata 大小需要在配置文件中显式设置 `EMULATOR_ALLOW_DATA_WIPE=true`；未获准擦除该 AVD 数据时，不得启用。单独启用 `EMULATOR_FLAG_wipe_data=true` 也会请求擦除，未获授权同样禁止启用。
-- 竞争操作期间保留 AVD 启动 guard 和原生锁。正常关机后可能仍有 `multiinstance.lock`，交由控制器在下次启动时检查，不要手动删除。控制器在修改配置前检查占用，遇到冲突或无法确认的锁时拒绝启动。恢复前检查中断的 guard 或锁，只停止自己管理的模拟器进程。
+也可用 `scripts/start-avd.sh` 兼容入口。启动器会等待模拟器进程退出。保持启动会话运行，在另一会话核实就绪。
 
 ### 按需安装与创建
 
