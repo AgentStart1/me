@@ -45,7 +45,7 @@ class ProfileHost(
 
 调用方取消当前 `Job` 时，协程自身已经失效，仍须检查 **Host 作用域** 是否有效以及当前代次是否匹配。新刷新或 `close()` 已接管时跳过状态更新。所有者在生命周期结束时调用 `close()`，后续启动得到已取消的任务。
 
-- 通过 `collectAsStateWithLifecycle()` 或 `repeatOnLifecycle` 等感知生命周期的 API 收集渲染状态。
+- Compose 中所有驱动渲染的状态都必须转为 Compose `State`。收集 Flow 时使用 `collectAsStateWithLifecycle()` 等感知生命周期的 API。View 系统中使用 `repeatOnLifecycle` 等方式收集渲染状态。
 - 在 UI 管理者启动、感知生命周期的协程中收集一次性副作用。
 - CPU 密集的 Flow 操作符放在 `flowOn(dispatcher.default)` 上游。
 - 诊断主线程工作时，使用 `StrictMode`、显式 Looper 断言和性能分析器。

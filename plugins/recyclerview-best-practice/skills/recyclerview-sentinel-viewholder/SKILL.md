@@ -51,9 +51,9 @@ fun List<RowUiModel.Item>.withSentinel(): List<RowUiModel> =
 
 ## ViewHolder 结构
 
-为哨兵和业务行分配不同的 `getItemViewType` 返回值，分别绑定。
+为哨兵和业务行分配不同的 `getItemViewType` 返回值，分别绑定。无论使用占位行还是真实页眉，哨兵高度都必须保持稳定。
 
-- 纯占位行可用间隔，高度稳定、无动态内容，不响应点击、不接收焦点、不干扰无障碍浏览。`0dp` 可用于差异计算，若依赖可见性或动画，须在目标布局验证。
+- 纯占位行可用间隔，无动态内容，不响应点击、不接收焦点、不干扰无障碍浏览。`0dp` 可用于差异计算，若依赖可见性或动画，须在目标布局验证。
 - 已有真实页眉或顶部操作入口可作为稳定首行。保留独立的标识、交互、焦点和无障碍语义，操作交给页眉自己的回调，不套用占位行的点击过滤。验证高度和锚定行为。
 
 只有哨兵时 `itemCount` 仍为 1，[`PREVENT_WHEN_EMPTY`](https://developer.android.com/reference/androidx/recyclerview/widget/RecyclerView.Adapter.StateRestorationPolicy) 不会等到业务行出现。需要等待时显式控制恢复时机。
