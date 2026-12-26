@@ -43,7 +43,7 @@ Linux helper 为 listener 继承足够文件描述符，另留 256 个用于连�
 
 TCG 使用多线程模拟。硬件加速使用宿主机可用的 CPU 特性。已有后端在获准的正常重启后应用 CPU 变化，无需重建磁盘。
 
-`ALPINE_MIRROR_BASE=auto` 在首次安装从官方列表选择最快镜像，要求自动选择的镜像支持 HTTPS，失败时回退官方 HTTPS CDN。显式 HTTP(S) 基 URL 会关闭自动选择。
+`ALPINE_BRANCH` 指定安装和验收时使用的 Alpine 软件源分支，默认 `v3.24`。`ALPINE_MIRROR_BASE=auto` 在首次安装从官方列表选择最快镜像，要求自动选择的镜像支持 HTTPS，失败时回退官方 HTTPS CDN。显式 HTTP(S) 基 URL 会关闭自动选择。
 
 `PRELOAD_IMAGES` 可在安装期间拉取逗号分隔镜像列表。支持 registry 路径、tag、digest、点、短横线和下划线。否则 Testcontainers 首次拉取，后续由 Docker 从持久磁盘复用镜像层。
 
@@ -65,4 +65,4 @@ QEMU 创建前的明确失败（包括日志访问和进程创建错误）自动
 
 初始 guard 元数据写入失败只回滚本次创建的 guard。Shell 客户端等待租约或 guard 创建完成后再处理取消，仅释放本次请求的资源。令牌交付失败可以重试，不手删锁。辅助进程退出无法确认时保留操作租约和恢复证据。
 
-安装留下磁盘却没有就绪标记时，检查安装和验证控制台日志。已确认安装完成、仅验证失败时，在恢复配置中设置 `VERIFY_EXISTING=true`，运行 `./scripts/create-vm.sh <recovery-profile>` 继续验证。除非用户明确选择重建，否则不删除虚拟机目录。
+安装留下磁盘却没有就绪标记时，检查安装和验证控制台日志。已确认安装完成、仅验证失败时，在恢复配置中设置 `VERIFY_EXISTING=true`，运行 `bash "${QEMU_PLUGIN_ROOT:?}/scripts/create-vm.sh" <recovery-profile>` 继续验证。除非用户明确选择重建，否则不删除虚拟机目录。

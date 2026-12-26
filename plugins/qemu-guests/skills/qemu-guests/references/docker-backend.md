@@ -78,13 +78,13 @@ Windows 将配置传给原生测试进程，并在 JVM 测试前恢复可写的�
 
 Docker 运行在远程客户机，宿主机或外层容器路径不能作为普通 bind mount。优先用 Docker 构建上下文、具名卷或通过 Docker API 复制的测试夹具。
 
-代理通过 Docker 上游 `moby/patternmatcher` 过滤本地 `docker build` 上下文，包括有序例外和 Dockerfile 专属忽略文件。生成的 tar 经 SSH 流式传入客户机 `docker buildx build --load`。非构建命令通过 SSH 执行，不复制上下文；宿主路径 bind mount 和 `docker cp` 不转换。构建 secret、SSH mount 和具名宿主上下文需要明确传输支持，当前拒绝。通过 Docker 忽略规则排除机密。Windows 归档权限增加执行位并移除组和全局写位；Linux 容器保留源权限，因此脚本本身需有执行位。skill 不选择项目服务名称或 Docker 目标。
+代理通过 Docker 上游 `moby/patternmatcher` 过滤本地 `docker build` 上下文，包括有序例外和 Dockerfile 专属忽略文件。生成的 tar 经 SSH 流式传入客户机 `docker buildx build --load`。非构建命令通过 SSH 执行，不复制上下文；宿主路径 bind mount 和 `docker cp` 不转换。构建 secret、SSH mount 和具名宿主上下文需要明确传输支持，当前拒绝。通过 Docker 忽略规则排除机密。skill 不选择项目服务名称或 Docker 目标。
 
 Docker 构建选项可位于上下文目录前或后。显式 `-f`、`--file` 从宿主工作目录解析，必须位于上下文内。`--iidfile` 在构建成功后将镜像 ID 写回指定宿主路径。相对输出路径以宿主工作目录解析，父目录必须存在。客户机使用私有临时文件，传输后或构建失败后清理。`--metadata-file` 和 `--output`/`-o` 仍不支持并明确拒绝。
 
 Windows 代理遵循 Docker 的 Windows 归档权限：添加执行位，移除组和其他用户写权限，使脚本无需 Dockerfile 变通即可在 Linux 镜像运行。Linux 容器中保留源文件权限位，脚本必须已具备所需执行位。
 
-项目文件必须存在于 Alpine 时，使用 `scripts/sync-workspace.sh --remote-dir <guest-directory> <host-workspace>` 复制。脚本通过 SSH 将 tar 流发送到暂存目录，仅在传输成功后替换目标，旧副本保留为 `<destination>.previous`。默认排除 `.git`、`target`、`node_modules`、`dist` 和 `.env`，可通过 `--exclude <pattern>` 添加项目专用排除项。它有意不构建或测试项目。 复制工作区不授权在工作客户机编译。
+项目文件必须存在于 Alpine 时，使用 `bash "${QEMU_PLUGIN_ROOT:?}/scripts/sync-workspace.sh" --remote-dir <guest-directory> <host-workspace>` 复制。脚本通过 SSH 将 tar 流发送到暂存目录，仅在传输成功后替换目标，旧副本保留为 `<destination>.previous`。默认排除 `.git`、`target`、`node_modules`、`dist` 和 `.env`，可通过 `--exclude <pattern>` 添加项目专用排除项。它有意不构建或测试项目。 复制工作区不授权在工作客户机编译。
 
 以下命令按需单独使用，示例针对默认配置。
 
@@ -113,7 +113,7 @@ Windows 代理遵循 Docker 的 Windows 归档权限：添加执行位，移除�
 
 普通启动由 Python 直接创建 QEMU，在就绪前记录原生进程身份。启动完成后，将归属转交持久 VM 状态，使 VM 持续运行。发布中断或未经核实会保留预留和网络供检查；旧 shell 启动记录仍可恢复。
 
-gvproxy 退出后，停止 VM 再启动。上游 v0.9.0 每进程只接受一个 QEMU 连接，因此恢复会重启两个进程、重新注册全部转发，并等待 SSH 与 Docker 应用响应，不自动重连仍在运行的 QEMU。端口冲突使启动失败，并移除所属进程。不要重启其他会话使用的 VM。API 可暴露端口，必须保持回环监听。 不通过反复连接或 SSH 网络桥接掩盖应用失败。停机前先确认授权、身份和租约，用 `scripts/stop-vm.sh <profile>` 停机，再以同一配置启动。
+gvproxy 退出后，停止 VM 再启动。上游 v0.9.0 每进程只接受一个 QEMU 连接，因此恢复会重启两个进程、重新注册全部转发，并等待 SSH 与 Docker 应用响应，不自动重连仍在运行的 QEMU。端口冲突使启动失败，并移除所属进程。不要重启其他会话使用的 VM。API 可暴露端口，必须保持回环监听。 不通过反复连接或 SSH 网络桥接掩盖应用失败。停机前先确认授权、身份和租约，用 `bash "${QEMU_PLUGIN_ROOT:?}/scripts/stop-vm.sh" <profile>` 停机，再以同一配置启动。
 
 ## 真实后端验收
 

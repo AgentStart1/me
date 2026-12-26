@@ -77,7 +77,7 @@ description: 运行桌面应用测试、在不同于宿主机的环境中测试�
 
 ## 只读状态与屏幕
 
-查询环境、服务健康或容器时使用 `qemu_docker_status` 从全局侧栏打开 **VM & Containers**。不支持 MCP Apps 时用 Python 3 运行 `scripts/status.py` 并概述 JSON。单台工作机使用 `scripts/guest-vm.py status <guest.json>`。配置选择、指标含义和只读屏幕见[状态与屏幕](references/status.md)。
+查询环境、服务健康或容器时使用 `qemu_docker_status` 从全局侧栏打开 **VM & Containers**。不支持 MCP Apps 时用 Python 3 运行 `scripts/status.py` 并概述 JSON。单台工作机使用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" status <guest.json>`。配置选择、指标含义和只读屏幕见[状态与屏幕](references/status.md)。
 
 保持只读。不得为填充面板启动虚拟机、创建资源或密钥、安装工具、修改配置或发送键鼠输入。未知、过时和不可用的观测值须如实报告。
 

@@ -2,7 +2,7 @@
 
 ## 统一测试环境入口
 
-`bash scripts/run-test-env.sh --config /path/to/test-env.json -- <host command>` 组合 Docker、Testcontainers 配置与透明客户机 Appium 传输。旧 `run-testcontainers.sh` 保留为轻量兼容入口；`--profile <alpine.profile>` 保留原纯 Docker 行为、操作租约、CLI 代理、Ryuk、指标和命令退出码。
+`bash "${QEMU_PLUGIN_ROOT:?}/scripts/run-test-env.sh" --config /path/to/test-env.json -- <host command>` 组合 Docker、Testcontainers 配置与透明客户机 Appium 传输。旧 `run-testcontainers.sh` 保留为轻量兼容入口；`--profile <alpine.profile>` 保留原纯 Docker 行为、操作租约、CLI 代理、Ryuk、指标和命令退出码。
 
 测试环境 JSON 与虚拟机安装 JSON 分开。`version: 1`、`workspace`、可选 `docker.profile`、可选 `appium` 和可选字符串 `environment` 值选择服务，不在插件内写项目专用代码。路径相对工作区解析，工作区相对配置目录解析。私有配置路径支持 `${VARIABLE}` 展开；变量未设置时在测试前失败。项目省略 `docker.profile` 或 `appium.guest` 时，操作者变量 `TEST_ENV_DOCKER_PROFILE`、`TEST_ENV_GUEST_PROFILE` 提供私有连接。未选择 Docker 时保持其现状。项目文档应描述端点要求和普通测试命令，不写 AI 插件安装路径或提供方专用设置。明确角色 schema 见 `profiles/test-env-windows.json`。
 

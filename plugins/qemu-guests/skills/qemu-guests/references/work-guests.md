@@ -4,7 +4,7 @@
 
 ## 优先复用
 
-1. 从私有配置解析实际 `state_dir`，与注册信息核对。用 `scripts/guest-vm.py status <profile>` 查看实时状态、专用标记和测试租约，再核对磁盘、`installation.json`、`installed.json`、运行需求和实际进程。状态目录相同的改名配置仍指向同一台客户机。缺少验收回执时先调查未完成安装，不能当作空闲成品。
+1. 从私有配置解析实际 `state_dir`，与注册信息核对。用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" status <profile>` 查看实时状态、专用标记和测试租约，再核对磁盘、`installation.json`、`installed.json`、运行需求和实际进程。状态目录相同的改名配置仍指向同一台客户机。缺少验收回执时先调查未完成安装，不能当作空闲成品。
 2. 检查 `dedicated.json`、`running.json`、`session.lock`、`test-environment.lock`、待处理停止请求以及磁盘和端口占用。专用标记由操作者放在私有状态目录，格式为 `{"scope":"example"}`，仅允许已有匹配的 `QEMU_GUEST_SCOPE` 使用。不要从标记推导授权、自行设置作用域或删除标记。没有专用标记的匹配环境默认共享。
 3. 已停机、兼容且无占用时用 `run` 启动。`session.lock` 保护安装与启动。通过验收后命令自动返回，QEMU 独立运行。即使没有启动锁，也要核验 `running.json` 和实际进程。借用已就绪的共享客户机时先排除其他任务及人工占用。测试入口取得独占的 `test-environment.lock` 后再核实本轮 QEMU 身份、私有控制通道及 SSH 监听器。测试结束后保留原有虚拟机。
 4. 区分磁盘兼容性和本次测试需求。核对 OS、x86_64 架构、介质摘要、图形后端及既有初始化。Appium 桌面尺寸、随包运行时、依赖清单或客户机初始化脚本不兼容时说明差异，另选环境。测试参数、宿主准备、单次命令的环境变量、独立 Xvfb 尺寸和可补齐的运行包无需重装。按[初始化兼容性](initialization.md#初始化兼容性)核对原始记录，按[测试执行](test-execution.md)复验实际能力，不改旧回执。
@@ -52,7 +52,7 @@ Ubuntu 使用独立的 NoCloud 介质，首次验收核对介质摘要和客户�
 
 ## 安装与连接
 
-使用 `scripts/guest-vm.py <action> <guest.json>`，支持 `plan`、`install`、`clone`、`run`、`status`、`stop` 和 `recover`。按[安装与连接](installation.md)选择介质、准备 SSH 和配置图形。使用自定义安装器时遵循[无人值守适配器契约](installation.md#自定义无人值守适配器)。
+使用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" <action> <guest.json>`，支持 `plan`、`install`、`clone`、`run`、`status`、`stop` 和 `recover`。按[安装与连接](installation.md)选择介质、准备 SSH 和配置图形。使用自定义安装器时遵循[无人值守适配器契约](installation.md#自定义无人值守适配器)。
 
 新建 Ubuntu（含 VirGL）、Windows、Intel macOS 及自定义客户机均可省略整个 `appium` 对象。按[桌面初始化](initialization.md#自动桌面运行时初始化)独立准备会话、分辨率和运行包。VirGL 安装仍须提供 `--requirements`。Windows 自定义分辨率需要宿主构建的显示程序集。macOS 使用与所选模式匹配的私有安装包。自定义适配器提供自己的种子和验收。已有 Appium 客户机保留原配置，也可以运行原生测试。
 
@@ -60,7 +60,7 @@ Ubuntu 使用独立的 NoCloud 介质，首次验收核对介质摘要和客户�
 
 ## Windows 受管运行时
 
-Windows 客户机示例在 Windows 11 x64 上默认使用四个 vCPU 和 `qemu_runtime: "whpx-reset"`。`install`、`run` 构建或验证受管 QEMU 11.1.2 运行时，包括私有 DLL 和固件；只编译 WHPX。使用 Python 3.12+ 和 MSYS2 UCRT64（非标准宿主机位置通过 `QEMU_MSYS2_ROOT` 指定）。可提前用 `scripts/whpx_runtime.py` 准备。`plan`、`status`、`stop` 从不构建。受管运行时保留已测试的 `Westmere,-vmx,-svm` CPU 参数，不显式覆盖 `qemu`，也不配置 `install_reboots` 冷启动预算。Linux 宿主机配置必须显式选择系统运行时和 KVM。
+Windows 客户机示例在 Windows 11 x64 上默认使用四个 vCPU 和 `qemu_runtime: "whpx-reset"`。`install`、`run` 构建或验证受管 QEMU 11.1.2 运行时，包括私有 DLL 和固件；只编译 WHPX。`plan`、`status`、`stop` 从不构建。受管运行时保留已测试的 `Westmere,-vmx,-svm` CPU 参数。Linux 宿主机配置必须显式选择系统运行时和 KVM。
 
 受管构建需要 MSYS2 UCRT64 和 Python 3.12+。构建器在 `~/msys2` 或 `C:/msys64` 查找 MSYS2，其他位置通过宿主控制项 `QEMU_MSYS2_ROOT` 指定。首次构建安装必需 MSYS2 编译包，下载并验证固定版本源码，应用随包重置及 CET/XSAVE 补丁，将可执行文件、依赖 DLL 和固件打包到 `~/.cache/me/qemu-whpx/<version-recipe>/runtime`。每次构建在选择缓存前冻结模板、有序补丁和源码元数据；后续源码修改用于下一次调用，当前构建保留捕获输入。绝不覆盖系统 QEMU。创建磁盘仍需要已有 `qemu-img`。源码、日志和失败构建工作区保留在缓存供检查。构建中断后，移除 `build.lock` 前检查该锁及遗留编译器进程。
 
@@ -72,7 +72,7 @@ python "$QemuPluginRoot/scripts/whpx_runtime.py"
 
 普通 Windows 配置无需可执行路径或额外 DLL PATH，自动选择完整运行时，并在启动前校验所有缓存文件。显式 `qemu` 路径让已有配置继续使用系统或自定义运行时；`qemu_runtime: "system"` 可退出受管模式。不将 `whpx-reset` 与 `qemu` 覆盖或安装器冷启动预算组合。
 
-旧系统运行时可通过 `install_reboots: 4` 显式允许 Windows 安装期间最多四次冷启动。验收前 QEMU 正常退出时，启动命令使用同一磁盘、seed 和加速器再次启动，优先从磁盘引导。崩溃、停机、预算耗尽或原就绪截止时间到达会结束此流程。验收检查 bootstrap，仅在选用 Appium 时检查其就绪状态。受管运行时直接支持热重启，拒绝此选项。
+旧系统运行时可通过 `install_reboots: 4` 显式允许 Windows 安装期间最多四次冷启动。验收前 QEMU 正常退出时，启动命令使用同一磁盘、seed 和加速器再次启动，优先从磁盘引导。崩溃、停机、预算耗尽或原就绪截止时间到达会结束此流程。验收检查 bootstrap，仅在选用 Appium 时检查其就绪状态。受管运行时直接支持热重启。
 
 受管运行时来源、构建恢复和验证见[开发记录](../../../DEVELOPMENT.md#windows-运行时实验与补丁来源)。随包本地分区重置补丁改编自上游提案；原版 11.1.2 在已测试宿主机上仍失败。CET/XSAVE 补丁还按所选模型及客户机 XSAVE/XSAVES 支持限制 WHPX CET 位；不得在 Westmere 重新启用宿主机 CET。除启动就绪外，也验证客户机实际标志；调查 init panic 时私下保留崩溃磁盘和 RAM。不隐式替换系统 QEMU。缓存运行时执行前检查哈希，构建配方变化使用独立缓存。
 
@@ -95,7 +95,7 @@ python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" install /private/ubuntu-gpu.j
 
 安装验收成功后客户机已在运行。后续冷启动使用 `run`。不要伪造初始化回执。不得使用缓存的私有实验二进制或覆盖系统 QEMU。
 
-即使隐藏 SDL，也要求宿主桌面已登录。会话 0、注销和宿主机开机自启动尚未验证。通过所选原生或 Appium 接口验证输入，并对照截图核对方向、颜色和实际尺寸。
+通过所选原生或 Appium 接口验证输入，并对照截图核对方向、颜色和实际尺寸。
 
 ## 实验性 Windows viogpu
 

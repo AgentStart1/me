@@ -17,22 +17,24 @@ Ubuntu 和 Windows 通过 `--requirements` 选择桌面尺寸和平台依赖。�
 }
 ```
 
-- Ubuntu 的 VirGL 初始化需要桌面需求文件，尺寸须匹配实际显示器的 xrandr 模式。普通图形工作机按需提供，启用后准备独立 Xvfb 会话。按需声明 Linux 的 `java` 主版本并提供相应运行包。
-- Windows 使用默认桌面时可省略需求文件。需要指定尺寸时，在 Windows 准备机运行 `python scripts/windows_desktop.py /private/desktop-helper.dll`，将输出的 `desktop_helper` 对象加入私有 VM 配置。若已使用带显示程序集的 Appium 运行包，仍可沿用包内程序集。
+- Ubuntu 的 VirGL 初始化需要桌面需求文件，尺寸须匹配实际显示器的 xrandr 模式。普通图形工作机按需提供。
+- Windows 使用默认桌面时可省略需求文件。需要指定尺寸时，在 Windows 准备机运行 `python "$QemuPluginRoot/scripts/windows_desktop.py" /private/desktop-helper.dll`，将输出的 `desktop_helper` 对象加入私有 VM 配置。若已使用带显示程序集的 Appium 运行包，仍可沿用包内程序集。
 - 在 `platforms` 中显式声明的 `appium` 版本及驱动、插件约束需要匹配的服务。现有的归档环境变量、预构建 classpath 和初始化钩子由运行包提供。缺少运行包时会拒绝这些要求。
 - macOS 使用[专用安装包](macos.md#安装与介质)。Mac2 的桌面资格验证仍需要 Appium。
 
 正常 Appium 扩展源码、依赖和运行需求归项目管理；预构建包与平台连接归操作者管理。
 
-通过 `scripts/prepare-appium-runtime.py --base <offline-runtime.zip> --output <new-runtime.zip> --extension <prepared-extension-directory>` 叠加目标兼容的本地扩展，不在客户机执行 npm 或安装钩子。`--windows-desktop` 在 Windows 宿主编译显示工具。`--assets <private-assets.json>` 打包预构建目录、文件和服务环境值（`${RUNTIME}` 展开为已安装运行时）。`files` 条目含 `source` 和相对 `destination`；可选 `classpath` 将 Maven 坐标映射到随包 `assets/...` JAR。资源路径、产物缓存及环境值留在项目外。提供目标兼容、已准备依赖，不将宿主原生依赖树复制到不同客户机 OS。
+通过 `python "${QEMU_PLUGIN_ROOT:?}/scripts/prepare-appium-runtime.py" --base <offline-runtime.zip> --output <new-runtime.zip> --extension <prepared-extension-directory>` 叠加目标兼容的本地扩展，不在客户机执行 npm 或安装钩子。`--windows-desktop` 在 Windows 宿主编译显示工具。`--assets <private-assets.json>` 打包预构建目录、文件和服务环境值（`${RUNTIME}` 展开为已安装运行时）。`files` 条目含 `source` 和相对 `destination`；可选 `classpath` 将 Maven 坐标映射到随包 `assets/...` JAR。资源路径、产物缓存及环境值留在项目外。提供目标兼容、已准备依赖，不将宿主原生依赖树复制到不同客户机 OS。
 
-准备运行时传 `--requirements <project-requirements.json> --platform windows|ubuntu`，运行声明的宿主准备钩子并检查完成包。再通过 `scripts/guest-vm.py install <private-guest.json> --requirements <project-requirements.json>` 安装。虚拟机配置描述硬件、介质、WHPX/KVM 和连接；桌面依赖来自项目需求。运行时元数据必须匹配客户机系统及 x64 架构（Windows win32、Ubuntu linux、Intel macOS darwin）。平台或架构缺失、不匹配均在创建磁盘前失败，包括无项目需求的安装。旧包缺架构元数据时，新准备或安装必须在宿主重建；普通运行、测试不会因此重新验证、重写或停止已安装虚拟机。带需求的宿主准备在执行钩子前拒绝异平台基础运行时。扩展、版本、原生产物或必需环境值缺失也在磁盘创建前失败。已有磁盘不重置，空盘验收用独立状态目录。
+准备运行时传 `--requirements <project-requirements.json> --platform windows|ubuntu`，运行声明的宿主准备钩子并检查完成包。再通过 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" install <private-guest.json> --requirements <project-requirements.json>` 安装。虚拟机配置描述硬件、介质、WHPX/KVM 和连接；桌面依赖来自项目需求。运行时元数据必须匹配客户机系统及 x64 架构（Windows win32、Ubuntu linux、Intel macOS darwin）。平台或架构缺失、不匹配均在创建磁盘前失败，包括无项目需求的安装。旧包缺架构元数据时，新准备或安装必须在宿主重建；普通运行、测试不会因此重新验证、重写或停止已安装虚拟机。带需求的宿主准备在执行钩子前拒绝异平台基础运行时。扩展、版本、原生产物或必需环境值缺失也在磁盘创建前失败。已有磁盘不重置，空盘验收用独立状态目录。
 
-Ubuntu seed 只携带小型 cloud-init 文本，从只读 seed 介质解包离线载荷。运行包以发行版二进制安装。初始化创建隔离 Xvfb/Openbox 桌面、D-Bus/AT-SPI 会话、临时解锁原生密钥环和可选的 Appium 服务；LightDM 自动登录也支持人工控制台。状态面板投射控制台帧缓冲，与隔离测试显示分开。Windows 使用持久自动登录账户，设置 100% DPI，在所选加速器下热重启，通过宿主构建程序集设置显示模式，按需在交互会话启动 Appium。不在客户机编译显示工具。
+Ubuntu seed 只携带小型 cloud-init 文本，从只读 seed 介质解包离线载荷。运行包以发行版二进制安装。未指定桌面需求时不创建专用测试桌面。指定后，普通模式使用隔离的 Xvfb/Openbox 会话，状态面板显示的控制台与测试显示分开。VirGL 使用 LightDM 自动登录的 Xorg/XFCE 控制台。两种测试桌面均准备 D-Bus/AT-SPI 会话，临时解锁原生密钥环，按配置启动 Appium。
+
+Windows 使用持久自动登录账户，设置 100% DPI，在所选加速器下热重启，通过宿主构建程序集设置显示模式，按需在交互会话启动 Appium。不在客户机编译显示工具。
 
 新受管客户机先验证 SSH 转发监听器属于本轮 QEMU，再将 SSH 主机密钥固定在状态目录 `known_hosts`。后续传输和 Appium 连接使用该固定值。就绪轮询 cloud-init 状态不使用 `--wait`，遗弃 SSH 探测不能留下占内存的 cloud-init 等待者。Java、运行时检查及真实项目 E2E 与 Appium 服务就绪分别判断。
 
-这样初始化的 Linux 客户机自动提供已有 `/usr/bin/java` 和随包原生 classpath 元数据。`TEST_ENV_LINUX_RUNTIME` 仍可作为已有准备或自定义环境的私有覆盖。统一宿主入口在测试前，将初始化指纹与项目需求核对。
+Linux JVM 测试须另行准备并验证 Java。按需声明 `platforms.Linux.java` 主版本并提供相应运行包。统一宿主入口默认使用 `/usr/bin/java`，并读取客户机运行包中的 classpath 补充项。设置 `TEST_ENV_LINUX_RUNTIME` 后改用私有清单中的 Java 路径和补充项。统一宿主入口在测试前，将初始化指纹与项目需求核对。
 
 ## 初始化兼容性
 

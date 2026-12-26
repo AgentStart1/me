@@ -8,14 +8,14 @@ Apple 通过[官方说明渠道](https://support.apple.com/102662)提供安装�
 
 使用 GPT 安装磁盘（准备工具中的 GPTSPUD），以只读 USB 挂载；不能把分区 Apple 镜像当作 ISO9660 光盘。配置 OpenCore 自动引导安装器或目标，并隐藏自身 EFI 条目。解析 startosinstall 的实际 Recovery 挂载路径及明确为空的目标盘；优先使用配置的 QEMU 磁盘序列号，因为 BSD 磁盘号可能随启动改变。宿主机 OCR 使用固定版本 Pillow 放大帧，再严格匹配提示。Windows 生成的 Shell seed 必须保留 LF。
 
-1. 在 macOS 准备机器上准备完整英文、兼容 Intel 的安装应用。运行 `scripts/create-macos-media.sh /path/to/Install-macOS.app /absolute/installer.iso`，使用 Apple 工具和新建专用磁盘镜像。记录并验证介质校验和。
+1. 在 macOS 准备机器上准备完整英文、兼容 Intel 的安装应用。运行 `bash "${QEMU_PLUGIN_ROOT:?}/scripts/create-macos-media.sh" /path/to/Install-macOS.app /absolute/installer.iso`，使用 Apple 工具和新建专用磁盘镜像。记录并验证介质校验和。
 2. 补全 `profiles/macos-adapter.json`：兼容私有固件和 OpenCore、`/Volumes/` 下实际安装应用路径、明确目标序列号（如 `serial:work-target`，匹配磁盘设备 `serial=work-target`，比不稳定 BSD 磁盘号更推荐）、可选的 Appium 运行时、访问密钥、介质校验和及宿主 Tesseract。`hardware_args` 提供 USB 控制器和键盘；GPT 安装镜像以只读 USB 盘挂载，让 OpenCore 识别 HFS+ 分区。配置 OpenCore 超时，用 `.contentVisibility` 隐藏自身 EFI 项以免自启动循环。固件设置属于启动配置，不属于面板。
-3. 通过 `python scripts/prepare-macos-payload.py /path/to/macos.json /private/payload.zip` 导出私有首次启动载荷。在已安装 Node.js 的准备 Mac 上运行 `scripts/build-macos-bootstrap.sh /private/payload.zip /private/bootstrap.pkg` 构建，将包复制到配置 `macos.bootstrap_package` 路径。两文件含生成账户密码，保持私有。
+3. 通过 `python "${QEMU_PLUGIN_ROOT:?}/scripts/prepare-macos-payload.py" /path/to/macos.json /private/payload.zip` 导出私有首次启动载荷。在已安装 Node.js 的准备 Mac 上运行 `bash "${QEMU_PLUGIN_ROOT:?}/scripts/build-macos-bootstrap.sh" /private/payload.zip /private/bootstrap.pkg` 构建，将包复制到配置 `macos.bootstrap_package` 路径。两文件含生成账户密码，保持私有。
 4. 与其他客户机一样运行 `guest-vm.py install`。控制器有限 OCR 等待 Recovery，通过快捷键打开 Terminal，交接给挂载 seed 的固定安装脚本。脚本拒绝已分区目标，只格式化明确配置的空客户机磁盘（指定时按序列号匹配），通过 bootstrap product package 执行 `startosinstall`。不点击 Setup Assistant，不在崩溃后悄悄重试破坏性交接。
 
 安装包提供首次启动 LaunchDaemon，创建客户机账户、启用 SSH、按配置将 Appium 安装为用户级 LaunchAgent、完成初始配置并重启。首次启动清除安装器一次性登录标志，为专用账户设置仅 root 可读的持久 loginwindow 自动登录凭据，将标准 QEMU USB 键盘预设 ANSI、保持桌面唤醒并删除临时密码文件。其他键盘设备和布局需要各自匹配偏好。未选择工具链时，Appium 启动避免原 Git shim 的开发工具安装对话；保留明确配置工具链，不安装构建工具。FileVault 必须关闭；不满足时停止安装，不得禁用加密。最终验收要求已认证 SSH 和预期控制台用户。仅在启用 Appium 时检查用户会话 LaunchAgent 及回环服务。仅 OCR 和键盘交接完成不等于安装成功。
 
-bootstrap product package 安装到运行目标时显式加载首次启动服务，不在准备或 Recovery 宿主加载。首次启动将配置用户加入已有受限 SSH 访问组，在最后重启前标记用户设置页面完成。Sequoia 还清除已使用 `--agreetolicense` 安装留下的独立条款 cookie。
+bootstrap product package 安装到运行目标时显式加载首次启动服务，不在准备或 Recovery 宿主加载。首次启动将配置用户加入已有受限 SSH 访问组，在最后重启前标记用户设置页面完成。
 
 明确升级系统时，用现有测试账户凭据和 SSH 授权准备新私有 bootstrap 包，交给 `startosinstall --installpackage`，同时指定 `--agreetolicense --nointeraction`。在运行目标安装此包会重新启用首次启动。保留原盘，采用升级前先在独立副本验证。
 
@@ -77,7 +77,7 @@ uv run "$QemuPluginRoot/scripts/prepare-macos-gpu-boot.py" --opencore C:/private
 
 ## 已准备桌面的恢复
 
-无人值守安装或明确选择的升级后，使用 `scripts/macos-desktop.py reconcile /private/guest.json --plan /private/desktop.json`。以 `profiles/macos-desktop.json` 为私有清单起点，固定已测试 OS 构建、应用 bundle 标识和 CDHash，保留私有 bootstrap 载荷 ZIP 作为凭据来源。未知构建和签名会失败。使用已安装 Pillow 的 Python 3.10+，以及客户机配置选定的宿主 Tesseract。
+无人值守安装或明确选择的升级后，使用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/macos-desktop.py" reconcile /private/guest.json --plan /private/desktop.json`。以 `profiles/macos-desktop.json` 为私有清单起点，固定已测试 OS 构建、应用 bundle 标识和 CDHash，保留私有 bootstrap 载荷 ZIP 作为凭据来源。未知构建和签名会失败。使用已安装 Pillow 的 Python 3.10+，以及客户机配置选定的宿主 Tesseract。
 
 提供 Apple 签名 Xcode 和指定准备环境中已构建的 WebDriverAgentMac。WDA 作为独立用户 LaunchAgent 运行 `xcodebuild test-without-building`，模板为 `macos-wda.plist.tpl`。控制器要求该服务，使用 `webDriverAgentMacUrl`。绝不回退客户机编译，也不借用 Appium 管理的 WDA，因为其他驱动会话占用服务时可能停止它。
 
@@ -91,7 +91,7 @@ uv run "$QemuPluginRoot/scripts/prepare-macos-gpu-boot.py" --opencore C:/private
 
 恢复先重启已审查 WDA runner，测试实际桌面访问。可用权限保持启用。缺失访问只通过 System Settings 原生辅助功能行和控件修复已审查应用。核对输入的 bundle 路径与启用开关，再重启 WDA 确认访问。只有已识别系统认证对话才能接收私有账户凭据。不编辑 TCC 数据库，不禁用系统安全策略。UI 适配器当前要求英文 macOS 和 ASCII 测试账户键盘布局。
 
-权限授权还要求恰好一个已识别密码字段，OS 安全输入归属必须匹配测试账户内已审查系统授权进程。输入前再次核对提示和进程身份。字段缺失或含糊时，绝不回退到当前键盘焦点。OCR 授权识别已验证范围为 Sequoia 1920x1080 控制台。
+权限授权还要求恰好一个已识别密码字段，安全输入必须由测试账户下经审查的 System Settings 或 SecurityAgent 进程持有。输入前再次核对提示和进程身份，只输入一次凭据。不得仅凭 OCR 文字判断，也不得在字段缺失或含糊时向当前焦点输入。OCR 授权识别已验证范围为 Sequoia 1920x1080 控制台。
 
 `prepare` 只暂存提供的运行时和会话配置，发布 `prepared` 节点。计划冷启动前使用；之后 `reconcile` 复用同一不可变准备清单，不重复传同样归档。配置脚本字节和捕获凭据参与准备指纹，任一变化使该节点失效。需要重新准备时，私有客户机暂存目录中匹配的归档校验和可避免重复传输。替换文件必须通过客户机校验和检查后才能继续配置。
 

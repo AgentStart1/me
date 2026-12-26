@@ -21,7 +21,7 @@ Windows 运行时与 Ubuntu 图形加速见[工作客户机准备](work-guests.m
 
 ## 安装与运行
 
-1. 安装介质制作支持：`python -m pip install -r scripts/requirements-guests.txt`。
+1. 安装介质制作支持：`python -m pip install -r "${QEMU_PLUGIN_ROOT:?}/scripts/requirements-guests.txt"`。
 2. 需要新密钥时选用未占用的私有路径，不覆盖现有密钥。例如：`ssh-keygen -t ed25519 -f ~/.ssh/qemu-work`。
 3. 需要 Appium 时，在与目标客户机相同 OS、CPU 架构的环境准备离线运行时。先使用独立官方 Node.js 发行及受支持 npm；链接私有外部库的发行版、Homebrew 可执行文件不是可移植客户机运行时。构建器固定 Appium 3.2.2，不在准备桌面启动应用。Windows 桌面测试示例：
 

@@ -21,7 +21,7 @@
 
 ## 指定租约恢复
 
-1. 用 `python scripts/guest-vm.py recover <profile>` 只读查看原操作、租约标识与待回收状态。只对已退出的原持有者操作，检查专用范围、会话与相关子进程。仍在运行、无法确认进程身份或转发归属时保留现场。
+1. 用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" recover <profile>` 只读查看原操作、租约标识与待回收状态。只对已退出的原持有者操作，检查专用范围、会话与相关子进程。仍在运行、无法确认进程身份或转发归属时保留现场。
 2. 原生测试传输中断时用 `recover <profile> --lease <原租约> --output-dir <原输出目录>`。核实同一实例、测试账户、远端完成标记与本地清单后，接续取回退出码、日志和报告，校验再清理。已取回且相同的文件继续保留。输出位置不匹配、文件冲突或传输失败时保留证据。原输出目录或清单丢失时，根据租约中记录的位置和报告列表在原处重建。清理前按原传输摘要逐项核对退出码、日志、报告和缺失清单。已完成下载但中断清理时，使用相同命令核实本地结果及远端目录，接续清理。原输出丢失且远端仍完整时可重新下载。首败保存在 `transport-error.log`，后续传输错误使用独立日志。缺失报告记录在 `missing-reports.json`。读取 `recovered_test_status` 和原始结果，恢复命令成功不代表测试通过。
 3. 已核实的 APT 或清理完成记录可用 `recover <profile> --lease <原租约>` 在锁内复核并释放。证据缺失时停止操作。可显式停止已核实的独立启动实例，重新启动前必须先确认停机。
 4. 对无法自动确认的 Appium 会话、桌面操作等，操作者须独立核查原会话、进程、转发、日志和相关证据，确认清理完成后才可对这一项执行 `recover <profile> --lease <原租约> --confirm-clean`。此操作只确认已经完成的人工清理，不会停止任何服务。不得用于绕过待收回的原生测试报告或仍在进行的远端写入。旧版缺少清单的原生测试先从原私有目录人工收回证据。
@@ -57,7 +57,7 @@ python "${QEMU_PLUGIN_ROOT:?}/scripts/run-native-test.py" /private/guest.json \
 
 ## Appium 运行需求与初始化
 
-可移植依赖需求留在项目中：Java 和 Appium 版本、正常驱动或插件依赖、系统运行库、预构建原生 classpath 坐标及桌面尺寸。虚拟机硬件、介质、SSH、加速器设置、预构建包位置和操作者启动命令留在项目外。通过 `scripts/prepare-appium-runtime.py` 打包已准备的本地扩展、预构建产物及 Windows 宿主机编译的显示辅助工具。`--requirements` 配合 `--platform` 还会执行项目声明的宿主机准备钩子。使用 `scripts/guest-vm.py install <private-profile> --requirements <project-requirements>` 自动配置桌面。仅在项目需要时声明 Java 版本及对应运行包。原生测试自行准备隔离显示和会话，不会自动继承桌面服务的显示或 D-Bus。
+可移植依赖需求留在项目中：Java 和 Appium 版本、正常驱动或插件依赖、系统运行库、预构建原生 classpath 坐标及桌面尺寸。虚拟机硬件、介质、SSH、加速器设置、预构建包位置和操作者启动命令留在项目外。通过 `scripts/prepare-appium-runtime.py` 打包已准备的本地扩展、预构建产物及 Windows 宿主机编译的显示辅助工具。`--requirements` 配合 `--platform` 还会执行项目声明的宿主机准备钩子。使用 `python "${QEMU_PLUGIN_ROOT:?}/scripts/guest-vm.py" install <private-profile> --requirements <project-requirements>` 自动配置桌面。仅在项目需要时声明 Java 版本及对应运行包。原生测试自行准备隔离显示和会话，不会自动继承桌面服务的显示或 D-Bus。
 
 项目钩子、离线载荷及主机密钥验证见[桌面初始化](initialization.md)。不要将项目脚本或命令固化到插件。运行 E2E 前准备完全部共享宿主机产物，UI 测试期间保持不可变。
 
