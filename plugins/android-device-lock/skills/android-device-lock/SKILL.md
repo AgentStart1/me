@@ -14,7 +14,6 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 - 从本文件 `<plugin-root>/skills/android-device-lock/SKILL.md` 定位已安装插件根目录，用绝对路径调用随包工具。不要假定项目含有 `plugins/` 目录。
 - 不将锁辅助工具复制、内置、生成或重新实现在目标项目中。不要仅为使用插件就添加锁依赖、测试包装器、构建修改、CI 配置或项目文档。项目集成需要用户另行明确要求。
 - 归属令牌文件和临时编排放在项目外的系统临时目录。`project_dir` 和 `test_name` 只标识租约归属，不配置项目，也不选择独立的锁。
-- 使用同一 adb 设备的所有项目，必须使用相同的设备端锁路径。使用随包默认路径。已有非默认路径必须由所有参与者和状态收集器共同使用，不能每个项目各选一条。
 - 找不到已安装辅助工具时，报告插件资源不可用，不向项目复制或自行替代实现。
 
 ## 选择操作方式
@@ -27,10 +26,9 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 
 ## 获取与维护设备租约
 
-- 锁保存在设备上。所有参与者使用相同版本和路径的工具，默认锁路径为 `/data/local/tmp/android-device-test.lock.d`。已有自定义路径须位于 `/data/local/tmp` 下，不能含父目录跳转。
+- 同一设备的所有项目和状态收集器必须使用相同版本的工具、同一设备端锁路径。默认用 `/data/local/tmp/android-device-test.lock.d`。已有自定义路径必须位于 `/data/local/tmp` 下，不能含父目录跳转。收集器的 `ANDROID_DEVICE_LOCK_PATH` 必须与所有运行器的 `--lock-path` 一致。
 - 工具先确认 adb 可访问设备，再用设备端原子租约目录和 `<lock-path>.guard` 串行化修改。遇到有效租约时轮询等待，只有确认过期才在 guard 内接管。元数据通过重命名发布。续租、释放必须在同一 guard 内核对归属令牌，禁止先检查令牌再无保护地删除。
-- 锁元数据至少包含 `project_dir`、`test_name`、`requested_at_utc`、`acquired_at_utc`、`max_timeout_seconds`、`expires_at_epoch`、`host`、`pid` 和 `owner_token`。
-- 元数据缺失、损坏或类型错误时，归属未知。不能通过文本匹配提取令牌或到期时间，也不能根据目录 mtime 推断过期。保留中断的 guard，恢复前确认修改操作均已停止。
+- 严格校验[租约元数据](references/manual-lock-lifecycle.md#租约元数据)。元数据缺失、损坏或类型错误时，归属未知。不能通过文本匹配提取令牌或到期时间，也不能根据目录 mtime 推断过期。保留中断的 guard，恢复前确认修改操作均已停止。
 
 ## 执行设备测试
 
@@ -57,10 +55,9 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 
 查看设备占用、当前归属、任务或到期时间时，调用 `android_device_lock_status`，从全局侧栏或对话旁打开 **Device Leases**。观察无需获取或释放锁。MCP Apps 不可用时，用 Python 3 运行 `scripts/lock_status.py`，概述 JSON 快照。
 
-工具结果和 UI 不得泄露归属令牌。过期元数据表示陈旧租约仍在，不代表面板已经释放设备。离线设备和不可读元数据必须保持未知或不可用。工具没有持久等待队列，不得编造等待任务。自定义锁路径时，`ANDROID_DEVICE_LOCK_PATH` 应与 `--lock-path` 相同。
+面板和 JSON 收集器按到期时间显示占用状态，未校验全部租约字段。不能据此确认归属、接管或释放锁。到期时锁目录可能仍在。设备离线或元数据不可读时，保留未知或不可用状态。工具结果和 UI 不得泄露归属令牌，也不得编造等待队列。
 
 ## 工具与运行环境
 
 - `scripts/adb-device-lock.py` 是 Python 3.10+ 控制器，Windows 和 Unix 均可直接调用。兼容入口 `scripts/adb-device-lock.sh` 依次尝试 `python3` 和 `python`，也可用 `ANDROID_DEVICE_LOCK_PYTHON` 显式选择。两者均支持 `run`、`acquire`、`renew` 和 `release`，参数相同。
 - Git Bash 启动器保留设备端 Android 路径，Python 控制器使用原生临时文件路径上传元数据。Windows 上带 shebang 的命令由 Git Bash 按原参数执行，声明的解释器须在其环境中可用。
-- 租约元数据由 `scripts/lock-metadata.py` 使用 JSON 编码的占位值，从随包 `scripts/lock.json.template` 渲染。这两项资源必须与已安装辅助工具一同保留；字段提取和渲染保持严格 JSON 验证。
