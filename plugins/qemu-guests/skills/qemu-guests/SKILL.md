@@ -1,6 +1,6 @@
 ---
 name: qemu-guests
-description: 运行桌面应用测试、在不同于宿主机的环境中测试，或准备 Docker 和 Testcontainers 测试环境时使用。也用于管理受管 QEMU 测试环境、查看虚拟机和容器状态或预览客户机屏幕。普通宿主机单元测试和无关 Docker 操作不触发。
+description: 运行桌面应用测试、在不同于宿主机的环境中测试，或准备 Docker 和 Testcontainers 测试环境时使用。也用于管理受管 QEMU 测试环境、查看其中的虚拟机和容器状态或预览客户机屏幕。普通宿主机单元测试和无关 Docker 操作不触发。
 ---
 
 # QEMU 客户机
