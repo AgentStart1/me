@@ -34,14 +34,20 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 
 优先使用确定性的本地路由、夹具和模拟服务，避免依赖在线地图或外部 API。在目标项目目录运行。将 `DEVICE_LOCK_PLUGIN_ROOT` 设为本次会话解析出的插件绝对路径，`ANDROID_SERIAL` 指向目标设备，`--test-name` 标明具体套件或任务。示例假设测试只使用所选设备，且能在 1800 秒内完成并清理。
 
+在项目外的私有系统临时目录下为本次运行选择尚不存在的子目录，将绝对路径设为 `LEASE_RECOVERY_DIR`。启动前私下记录该路径和设备序列号。中断后若仍有 `owner.token`，按恢复流程核对归属，不输出令牌内容。确认已释放或未取得租约后，清理本次临时文件、空目录和私有路径记录。
+
 ```bash
-"${DEVICE_LOCK_PLUGIN_ROOT:?}/scripts/adb-device-lock.sh" run \
-  --serial "${ANDROID_SERIAL:?}" \
-  --project-dir "$PWD" \
-  --test-name "android-device-suite" \
-  --max-timeout-seconds 1800 \
-  --wait-timeout-seconds 3600 \
-  -- ./gradlew connectedAndroidTest
+(
+    (umask 077 && mkdir -- "${LEASE_RECOVERY_DIR:?}") || exit 1
+    "${DEVICE_LOCK_PLUGIN_ROOT:?}/scripts/adb-device-lock.sh" run \
+      --serial "${ANDROID_SERIAL:?}" \
+      --token-file "$LEASE_RECOVERY_DIR/owner.token" \
+      --project-dir "$PWD" \
+      --test-name "android-device-suite" \
+      --max-timeout-seconds 1800 \
+      --wait-timeout-seconds 3600 \
+      -- ./gradlew connectedAndroidTest
+)
 ```
 
 ## 取消、清理与恢复
