@@ -4,7 +4,13 @@
 
 `bash "${QEMU_PLUGIN_ROOT:?}/scripts/run-test-env.sh" --config /path/to/test-env.json -- <host command>` 组合 Docker、Testcontainers 配置与透明客户机 Appium 传输。旧 `run-testcontainers.sh` 保留为轻量兼容入口；`--profile <alpine.profile>` 保留原纯 Docker 行为、操作租约、CLI 代理、Ryuk、指标和命令退出码。
 
-测试环境 JSON 与虚拟机安装 JSON 分开。`version: 1`、`workspace`、可选 `docker.profile`、可选 `appium` 和可选字符串 `environment` 值选择服务，不在插件内写项目专用代码。路径相对工作区解析，工作区相对配置目录解析。私有配置路径支持 `${VARIABLE}` 展开；变量未设置时在测试前失败。项目省略 `docker.profile` 或 `appium.guest` 时，操作者变量 `TEST_ENV_DOCKER_PROFILE`、`TEST_ENV_GUEST_PROFILE` 提供私有连接。未选择 Docker 时保持其现状。项目文档应描述端点要求和普通测试命令，不写 AI 插件安装路径或提供方专用设置。明确角色 schema 见 `profiles/test-env-windows.json`。
+测试环境 JSON 与虚拟机安装 JSON 分开。使用 `version: 1`，通过 `docker` 和 `appium` 选择服务。`environment` 中的值必须是字符串。配置示例见 `profiles/test-env-windows.json`。
+
+- 相对路径的基准由字段决定。`workspace`（默认 `.`）和 `requirements` 相对于配置文件所在目录解析。`docker.profile`、`appium.guest` 和 `appium.cleanup_roots` 相对于工作区解析。清理目录必须严格位于工作区内。路径支持 `${VARIABLE}` 展开，变量未设置时在测试前失败。
+- 省略整个 `docker` 对象时才读取 `TEST_ENV_DOCKER_PROFILE`。两者都未提供时保持 Docker 现状。显式声明 `docker` 时必须提供 `profile`，空对象无效。
+- 仅在已声明 `appium` 且省略 `guest` 时，才用 `TEST_ENV_GUEST_PROFILE` 补全连接配置。`launch` 和 `cleanup_roots` 仍须显式提供。
+
+不在插件内写项目专用代码。项目文档应描述端点要求和普通测试命令，不写 AI 插件安装路径或提供方专用设置。
 
 Windows 传输通过 SSH stdin 发送带 UTF-8/base64 帧的 PowerShell 脚本，使完整套件的远程命令参数保持有界。PowerShell 和原生命令失败保留退出状态。转发通道使用不启动远程 Shell 的 SSH，避免重复测试残留空闲客户机进程。新会话返回客户端前若输出收集失败，代理删除自有会话；清理不确定时保留客户机租约。
 

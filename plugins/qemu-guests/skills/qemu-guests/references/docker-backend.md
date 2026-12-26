@@ -90,7 +90,7 @@ Windows 代理遵循 Docker 的 Windows 归档权限：添加执行位，移除�
 
 ```bash
 "${QEMU_PLUGIN_ROOT:?}/scripts/run-docker.sh" -- ps
-"${QEMU_PLUGIN_ROOT:?}/scripts/sync-workspace.sh" --remote-dir /root/my-project /path/to/project
+bash "${QEMU_PLUGIN_ROOT:?}/scripts/sync-workspace.sh" --remote-dir /root/my-project /path/to/project
 "${QEMU_PLUGIN_ROOT:?}/scripts/connect-vm.sh"               # interactive SSH session
 "${QEMU_PLUGIN_ROOT:?}/scripts/connect-vm.sh" --sftp        # SFTP session
 ```
