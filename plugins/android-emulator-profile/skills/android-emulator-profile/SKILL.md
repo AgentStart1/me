@@ -15,14 +15,14 @@ description: Android 运行或测试需要准备、启动模拟器，配置 AVD 
 
 调用 `android_emulator_status`，从全局侧栏或对话旁打开 **Android Emulators** 面板。它读取已配置 AVD、ADB 连接和启动就绪状态，不启动或重置设备。MCP Apps 不可用时，用 Python 3 运行 `scripts/emulator_status.py`，概述 JSON 快照。
 
-截屏由面板显式操作触发，使用仅供应用调用的 `android_emulator_screenshot` 工具。不要添加自动截屏轮询。缺少 ADB 连接表示不可用或未知，不能证明全部 AVD 已停止。其他清单目录通过 `ANDROID_AVD_HOME` 指定，明确的 ADB 可执行文件通过 `ANDROID_ADB_COMMAND` 指定；查找和连接判定见[状态面板说明](../../README.md#android-emulators-状态面板)。
+截屏由面板显式操作触发，使用仅供应用调用的 `android_emulator_screenshot` 工具。不要添加自动截屏轮询。缺少 ADB 连接表示不可用或未知，不能证明全部 AVD 已停止。其他清单目录通过 `ANDROID_AVD_HOME` 指定，明确的 ADB 可执行文件通过 `ANDROID_ADB_COMMAND` 指定；查找和连接判定见[状态面板说明](references/status-and-network.md#本地运行环境)。
 
 ## 运行与测试
 
 1. 核对设备类型、API 级别、目标序列号和启动就绪状态，优先**复用运行中的模拟器**。仅缺少 ADB 连接时，先查清已有实例状态，避免重复启动。
 2. 没有合适的运行中实例时，核对已有 AVD 的名称、镜像、配置和锁。配置匹配时[启动已有 AVD](#启动已有-avd)。
 3. 确需新 AVD 时，先检查现有工具，仅在缺少工具或需要更新时[准备 SDK](#按需安装与创建)，再按需创建 AVD 并启动。已有同名 AVD 不保证符合目标 API 或设备要求。
-4. 复核选定模拟器的序列号和启动状态，再执行**项目原有的运行或测试命令**。模拟器就绪本身不代表测试通过。
+4. 复核选定模拟器的序列号和启动状态，再执行**项目原有的运行或测试命令**。
 
 从本 skill 位置定位已安装插件根目录，使用脚本和配置文件的绝对路径。保持目标项目工作目录不变。下载 SDK 或镜像、接受 SDK 许可、变更配置、启动模拟器或擦除数据前，核对用户请求和既有授权。只有缺少相应授权时才询问，已授权操作不重复申请。
 
@@ -54,8 +54,8 @@ ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}" "${EMULATOR_PLUGIN_ROOT:?}/scr
 
 安装与创建应指向同一 SDK，创建与启动使用同一配置。创建前核对[系统镜像与 ABI 约束](references/profile-controller.md#配置文件与架构)。
 
-根据[官方命令行参考](https://developer.android.com/studio/run/emulator-commandline)核对已安装工具的选项。日常管理可使用当前可用的 Android CLI；随包脚本实现显式配置文件流程。不要假定参数可以原样用于其他启动器。
+日常管理可用 Android CLI，显式配置文件流程使用随包脚本。按实际启动器及其版本核对[命令行选项](https://developer.android.com/studio/run/emulator-commandline)。
 
 ## 虚拟机访问宿主模拟器
 
-区分宿主机 ADB 服务（5037）与所选模拟器的 ADB 端点（通常为 5555，但以其控制台和 ADB 端口对为准）。先核对虚拟机路由；gvproxy 的宿主机别名可以访问宿主机回环地址。仅在网络确有需要时添加限定范围的端口代理或防火墙规则，不盲目重启共享代理服务。具体检查步骤见[虚拟机网络说明](../../README.md#从虚拟机访问宿主模拟器)。
+区分宿主机 ADB 服务（5037）与所选模拟器的 ADB 端点（通常为 5555，但以其控制台和 ADB 端口对为准）。先核对虚拟机路由；gvproxy 的宿主机别名可以访问宿主机回环地址。仅在网络确有需要时添加限定范围的端口代理或防火墙规则，不盲目重启共享代理服务。具体检查步骤见[虚拟机网络说明](references/status-and-network.md#从虚拟机访问宿主模拟器)。

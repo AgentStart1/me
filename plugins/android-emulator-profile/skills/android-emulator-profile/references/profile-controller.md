@@ -15,8 +15,8 @@
 
 ## 工具与参数
 
-- SDK 安装和 AVD 创建由 Bash 4.3+ 和 GNU 兼容工具编排。`scripts/profile-utils.sh` 通过 Python 3.10+ 的 `scripts/profile_controller.py` 解析配置、工具和参数。将 SDK 和系统临时目录设在项目外。安装器在临时目录下载，遵循已有 SDK 归属，被替换的工具保存在 `cmdline-tools/previous.*/latest`。随包版本是安装基线，不保证为最新上游版本。已安装的更新版本会被复用。安装器还会补齐缺失的 `platform-tools` 和 `emulator`。
-- Windows 和 Unix 均可直接运行 `python /absolute/plugin/scripts/start-avd.py /absolute/profile`。Shell 启动入口只选择解释器并转发参数。Shell 工具依次尝试 `python3` 和 `python`，`ANDROID_PROFILE_PYTHON` 可显式指定解释器。解析 Android 工具时先查 PATH，再查 SDK 对应目录。
+- SDK 安装和 AVD 创建由 Bash 4.3+ 和 GNU 兼容工具编排。`scripts/profile-utils.sh` 通过 Python 3.10+ 的 `scripts/profile_controller.py` 解析配置、工具和参数。创建 AVD 还需要 Android SDK 命令行工具 `sdkmanager` 和 `avdmanager`。将 SDK 和系统临时目录设在项目外。安装器用 curl 或 wget 在临时目录下载，遵循已有 SDK 归属，被替换的工具保存在 `cmdline-tools/previous.*/latest`。随包版本是安装基线，不保证为最新上游版本。已安装的更新版本会被复用。安装器还会补齐缺失的 `platform-tools` 和 `emulator`。
+- 启动已有 AVD 需要 Python 3.10+ 和 Android Emulator。Windows 和 Unix 均可直接运行 `python /absolute/plugin/scripts/start-avd.py /absolute/profile`。`scripts/start-avd.sh` 另需 Bash，只选择解释器并转发参数。Shell 工具依次尝试 `python3` 和 `python`，`ANDROID_PROFILE_PYTHON` 可显式指定解释器。解析 Android 工具时先查 PATH，再查 SDK 对应目录。
 - 配置按 UTF-8 读取并保留大小写。AVD 名称、自定义路径、模拟器选项、INI 覆盖值和擦除权限只从文件读取。Shell 创建入口将配置保存在独立映射中，不整体导出。PATH、HOME、配置文件选择和解释器选择仍可使用环境变量。
 - 向 Android 工具显式转发配置中的 `ANDROID_HOME`、`ANDROID_AVD_HOME`、`ANDROID_USER_HOME`。启动时仅在配置文件中的 `EMULATOR_DISPLAY` 非空时覆盖 `DISPLAY`，否则保留原值。Windows 原生启动控制器通过可用的 `cygpath` 转换继承或配置的三个 Android 路径，按 UTF-8 读取结果，空值保持为空。
 - `AVDMANAGER_FLAG_*` 和 `AVDMANAGER_VALUE_*` 映射到创建选项，名称与系统镜像包由 `AVD_NAME` 和带 ABI 的镜像包决定。`EMULATOR_FLAG_*` 和 `EMULATOR_VALUE_*` 映射到启动选项。只有真值标志和非空值参数会被转发。选项名中的下划线转换为连字符。`EMULATOR_CONFIG_*` 覆盖 `config.ini`，双下划线转为点，单下划线保留。
