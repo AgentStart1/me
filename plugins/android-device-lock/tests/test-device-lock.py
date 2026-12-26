@@ -34,8 +34,8 @@ class DeviceLeaseTests(ShellTestCase):
     def test_invalid_lock_paths(self):
         for path in ('/data/local/tmp/', '/data/local/tmp/../other', '/data/local/tmp/./other', '/'):
             with self.subTest(path=path):
-                result = self.run_shell(f'{ENTRY} acquire --lock-path "$1" --wait-timeout-seconds 0', path, status=None)
-                self.assertNotEqual(result.returncode, 0)
+                self.run_shell(f'{ENTRY} acquire {OPTIONS} --token-file "$FIXTURE/owner.token" --lock-path "$1"',
+                               path, status=2)
 
     def test_expired_lease_race_has_one_owner_and_hides_tokens(self):
         self.write('device/test.lock.d/lock.json', json.dumps(RECORD))
@@ -103,32 +103,17 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.command('release')
         self.assert_released()
 
-    def test_run_preserves_child_failure_and_cleans_lease(self):
-        # Native Windows process creation can resolve bare bash to the WSL launcher.
-        self.command('run', extra="-- \"$BASH\" -c 'exit 23'", status=23)
-        self.assert_released()
-
     def test_failed_remote_cleanup_keeps_recovery_token(self):
-        for mode, child_status in (('release', 0), ('run', 0), ('run', 23)):
-            with self.subTest(mode=mode, child_status=child_status):
-                before = None
-                if mode == 'release':
-                    self.command('acquire')
-                    before = self.read('owner.token')
-                result = self.command(mode, extra=f"-- \"$BASH\" -c 'exit {child_status}'" if mode == 'run' else '',
-                                      env={'FAIL_REMOTE_RM': '1'}, status=None)
-                self.assertNotEqual(result.returncode, 0)
-                if child_status:
-                    self.assertEqual(result.returncode, child_status)
-                token = self.read('owner.token')
-                self.assertTrue(token.strip())
-                if before is not None:
-                    self.assertEqual(token, before)
-                self.assertIn(token.strip(), self.read('device/test.lock.d/lock.json'))
-                self.assert_missing('device/test.lock.d.guard')
-                self.assertNotIn('Released Android device lock', result.stdout + result.stderr)
-                self.command('release')
-                self.assert_released()
+        self.command('acquire')
+        before = self.read('owner.token')
+        result = self.command('release', env={'FAIL_REMOTE_RM': '1'}, status=1)
+        self.assertTrue(before.strip())
+        self.assertEqual(self.read('owner.token'), before)
+        self.assertIn(before.strip(), self.read('device/test.lock.d/lock.json'))
+        self.assert_missing('device/test.lock.d.guard')
+        self.assertNotIn('Released Android device lock', result.stdout + result.stderr)
+        self.command('release')
+        self.assert_released()
 
 
 if __name__ == '__main__':

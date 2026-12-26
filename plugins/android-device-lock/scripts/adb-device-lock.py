@@ -24,12 +24,6 @@ metadata = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(metadata)
 
 
-spec = importlib.util.spec_from_file_location("command_tree", Path(__file__).with_name("command_tree.py"))
-command_tree = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(command_tree)
-CommandTree = command_tree.CommandTree
-
-
 class LeaseError(Exception):
     def __init__(self, message, status=1):
         super().__init__(message)
@@ -187,87 +181,34 @@ class Controller:
                 self.token_file.unlink(missing_ok=True)
                 print("Released Android device lock", file=sys.stderr)
 
-    def run(self, command):
-        self.acquire()
-        status = 0
-        tree = CommandTree()
-        try:
-            child = tree.start(host_command(command))
-            while True:
-                try:
-                    status = child.wait(timeout=.2)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-            if status < 0:
-                status = 128 - status
-        except Cancelled as error:
-            status = error.status
-        except OSError:
-            status = 127
-        finally:
-            with protected_cleanup():
-                try:
-                    tree.stop()
-                except (OSError, subprocess.TimeoutExpired) as error:
-                    print(f"Command tree cleanup failed; lease and owner token retained: {error}", file=sys.stderr)
-                    status = status or 1
-                else:
-                    try:
-                        self.mutate()
-                    except (LeaseError, OSError) as error:
-                        print(str(error), file=sys.stderr)
-                        print("Release failed; owner token retained for recovery", file=sys.stderr)
-                        status = status or 1
-        return status
-
 
 def cancellation_signals():
     return [signal.SIGINT, signal.SIGTERM] + ([signal.SIGBREAK] if hasattr(signal, "SIGBREAK") else [])
 
 
-@contextmanager
-def protected_cleanup():
-    """Defer repeated cancellation until command and lease cleanup completes."""
-    previous = {number: signal.getsignal(number) for number in cancellation_signals()}
-    try:
-        for number in previous:
-            signal.signal(number, signal.SIG_IGN)
-        yield
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("acquire", "release", "renew", "run"))
+    parser.add_argument("mode", choices=("acquire", "renew", "release"))
+    parser.add_argument("--token-file", required=True, help="private owner token path for this lease")
     for name, default in (("serial", ""), ("lock-path", "/data/local/tmp/android-device-test.lock.d"),
-                          ("project-dir", os.getcwd()), ("test-name", "android-device-test"), ("token-file", None)):
+                          ("project-dir", os.getcwd()), ("test-name", "android-device-test")):
         parser.add_argument("--" + name, default=default)
     for name, default in (("max-timeout-seconds", 1800), ("wait-timeout-seconds", 1800), ("poll-seconds", 5)):
         parser.add_argument("--" + name, type=int, default=default)
-    argv = sys.argv[1:]
-    split = argv.index("--") if "--" in argv else len(argv)
-    args = parser.parse_args(argv[:split])
-    command = argv[split + 1:]
+    args = parser.parse_args()
+    if not args.token_file:
+        parser.error("--token-file must not be empty")
     if not re.fullmatch(r"/data/local/tmp/[^/]+(?:/[^/]+)*", args.lock_path) or any(part in (".", "..") for part in args.lock_path.split("/")):
         parser.error("lock path must name a directory below /data/local/tmp without parent traversal")
     if args.max_timeout_seconds <= 0 or args.poll_seconds <= 0 or args.wait_timeout_seconds < 0:
         parser.error("invalid lease duration, wait timeout or poll interval")
-    if args.mode == "run" and not command:
-        parser.error("run requires a command after --")
-    if args.token_file is None:
-        descriptor, args.token_file = tempfile.mkstemp(prefix="android-lease-", suffix=".token")
-        os.close(descriptor)
+
     def cancel(number, _frame):
         raise Cancelled(number)
     for number in cancellation_signals():
         signal.signal(number, cancel)
     controller = Controller(args)
     try:
-        if args.mode == "run":
-            return controller.run(command)
         if args.mode == "acquire":
             controller.acquire()
         else:
