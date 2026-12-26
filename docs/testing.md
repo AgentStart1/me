@@ -14,7 +14,9 @@ Python、npm、uv、Go、Playwright Chromium 和 Docker 构建层使用 Actions 
 
 PR 按相对合并基点的全部改动判断，推送到 `main` 时比较推送前后。仅修改规则或文档（可附带插件版本号变化）时，跳过插件运行时套件，保留 CI 覆盖检查和双客户端发行包验证。其他清单字段、实现、测试或工作流有变化时运行完整套件。手动触发或无法确认变更范围时也运行完整套件。
 
-CI 变化时运行 `python tests/test-validation-workflow.py` 检查运行时套件覆盖，运行 `python tests/test-runtime-changes.py` 验证变更范围判断。
+在 Test plugins 工作流中，同一 PR 的新运行会取消旧运行。每次推送到 `main` 和每次手动运行都使用独立并发组，避免后续纯文档推送取消仍在执行的完整测试。
+
+CI 变化时运行 `python tests/test-validation-workflow.py` 检查并发配置与运行时套件覆盖，运行 `python tests/test-runtime-changes.py` 验证变更范围判断。
 
 Shell 套件通过 `bash plugins/<plugin>/tests/test-*.sh` 逐文件运行；UI 套件在 UI 目录运行 `npm ci`、`npm run build` 和 `npm test`；浏览器及后端通过 `uv run --script <test.py>`。代理在 `plugins/qemu-guests/scripts/docker-proxy` 运行 `go test -race ./...`。容器作业需要 Docker 和 Linux 运行时，构建与执行命令见工作流步骤。
 

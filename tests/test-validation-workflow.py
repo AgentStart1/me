@@ -10,6 +10,11 @@ package_config = yaml.safe_load((workflow.parent / 'validate-client-packages.yml
 assert config['name'] == 'Test plugins'
 assert package_config['name'] == 'Validate client packages'
 assert config['concurrency']['group'] != package_config['concurrency']['group']
+# A later docs-only push may skip runtime tests and cannot replace an earlier run.
+assert config['concurrency']['group'] == (
+    'test-plugins-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}'
+)
+assert config['concurrency']['cancel-in-progress'] == "${{ github.event_name == 'pull_request' }}"
 assert 'packages' not in jobs
 assert jobs['coverage']['outputs']['runtime'] == '${{ steps.changes.outputs.runtime }}'
 coverage_steps = jobs['coverage']['steps']

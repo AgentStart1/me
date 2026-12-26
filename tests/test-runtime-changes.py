@@ -43,6 +43,12 @@ class RuntimeChanges(unittest.TestCase):
                             'plugins/example/agents/a.md': 'agent', self.manifest: '{"version":"2","enabled":true}'})
         self.assertFalse(self.run_event('push', {'before': self.base, 'after': head}))
 
+    def test_consecutive_pushes_cover_distinct_changes(self):
+        code = self.commit({self.script: 'implementation'})
+        docs = self.commit({'AGENTS.md': 'rules'})
+        self.assertTrue(self.run_event('push', {'before': self.base, 'after': code}))
+        self.assertFalse(self.run_event('push', {'before': code, 'after': docs}))
+
     def test_manifest_setting_and_manual_run(self):
         head = self.commit({'README.md': 'doc', self.manifest: '{"version":"2","enabled":false}'})
         self.assertTrue(self.run_event('push', {'before': self.base, 'after': head}))
