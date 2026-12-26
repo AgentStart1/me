@@ -2,7 +2,7 @@
 
 Host 不依赖 `UIView`、`UIViewController` 和 SwiftUI `View` 类型。使用 actor 或注入的串行执行器协调 Host，轻量状态更新可在 `MainActor` 上完成。通过项目观察机制分别发布不可变状态和一次性副作用。
 
-这里演示由调用方任务执行的刷新。假设项目提供符合 `Sendable` 的 `ProfileRepository` 协议、`Profile` 和不可变 `ProfileState`。仓库将表示取消的底层错误归一为 `CancellationError`。`reducing` 处理成功或普通失败并结束加载，`endingRefresh` 仅结束加载。示例省略状态订阅和副作用通道。
+Host 持有私有刷新任务，关闭后拒绝新请求。假设项目提供符合 `Sendable` 的 `ProfileRepository` 协议、`Profile` 和不可变 `ProfileState`。仓库将表示取消的底层错误归一为 `CancellationError`。`reducing` 处理成功或普通失败并结束加载，`endingRefresh` 仅结束加载。示例省略状态订阅和副作用通道。
 
 ```swift
 actor ProfileHost {
@@ -10,20 +10,33 @@ actor ProfileHost {
     private(set) var state = ProfileState()
     private var refreshGeneration = 0
     private var closed = false
+    private var refreshTask: Task<Void, Never>?
 
     init(repository: any ProfileRepository) {
         self.repository = repository
     }
 
-    func refresh() async throws {
-        guard !closed else { throw CancellationError() }
-        try Task.checkCancellation()
+    @discardableResult
+    func refresh() -> Task<Void, Never>? {
+        guard !closed else { return nil }
+        refreshTask?.cancel()
         refreshGeneration += 1
         let generation = refreshGeneration
         state = state.loading()
+        let task = Task { await self.loadProfile(generation) }
+        refreshTask = task
+        return task
+    }
+
+    private func loadProfile(_ generation: Int) async {
+        guard !closed, generation == refreshGeneration else { return }
+        defer {
+            if generation == refreshGeneration { refreshTask = nil }
+        }
         do {
             let result: Result<Profile, Error>
             do {
+                try Task.checkCancellation()
                 result = .success(try await repository.loadProfile())
             } catch let cancelled as CancellationError {
                 throw cancelled
@@ -37,15 +50,17 @@ actor ProfileHost {
             if !closed, generation == refreshGeneration {
                 state = state.endingRefresh()
             }
-            throw error
         }
     }
 
-    func close() { closed = true }
+    func close() {
+        closed = true
+        refreshTask?.cancel()
+    }
 }
 ```
 
-本例没有在 actor 内派生任务。所有者退出时先解除订阅，调用 `await host.close()` 使在途结果失效，并取消、等待它持有的刷新任务。仅设置关闭标志不会停止底层工作。若 Host 自己启动后台任务，应由 Host 跟踪并取消它们。
+`await host.refresh()` 只等待 actor 受理操作。刷新任务在 Host 内处理取消，结束当前加载且不发布普通失败。所有者退出时解除订阅并调用 `await host.close()`。Host 请求取消并拒绝迟到结果，底层工作须配合取消。
 
 - UIKit 和 SwiftUI 渲染保留在 `MainActor`，同时不让独立于框架的 Host 依赖 UI 类型。
 - 阻塞或 CPU 密集工作通过注入的工作依赖执行，不在 `MainActor` 执行。

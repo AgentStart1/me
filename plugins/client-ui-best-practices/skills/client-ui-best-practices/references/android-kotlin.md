@@ -1,8 +1,8 @@
 # Android 与 Kotlin Host
 
-通过 `CoroutineScope` 协调 Host。注入的 `dispatcher.coordination` 可使用 `Dispatchers.Main` 处理轻量状态更新，也可使用独立串行调度器。测试时换用可控的测试调度器。阻塞 I/O 和密集计算交给适合的工作调度器。
+Host 必须在私有 `hostScope` 中启动和管理业务协程，不得借用调用方作用域执行刷新。注入的 `dispatcher.coordination` 可使用 `Dispatchers.Main` 处理轻量状态更新，也可使用独立串行调度器。测试时换用可控的测试调度器。阻塞 I/O 和密集计算交给适合的工作调度器。
 
-本例由 Host 持有刷新任务，返回的 `Job` 可单独取消。使用项目的 `ProfileState` 和纯函数 `reduce` 处理成功与普通失败。
+使用项目的 `ProfileState` 和纯函数 `reduce` 处理成功与普通失败。
 
 ```kotlin
 class ProfileHost(

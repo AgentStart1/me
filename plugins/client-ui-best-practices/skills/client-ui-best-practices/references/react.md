@@ -2,7 +2,7 @@
 
 Host 不依赖 React 组件和 hook。组件订阅 Host 的不可变快照并分发操作，不管理功能业务逻辑。
 
-这里的 `host` 由上层拥有。示例使用客户端渲染，省略副作用订阅。Host 将预期的业务失败归约为状态。项目的 `handleRefreshRejection` 区分取消与意外失败，处理后不再抛错。
+这里的 `host` 由上层拥有。示例使用客户端渲染，省略副作用订阅。Host 在内部启动和跟踪请求，关闭时中止在途工作，将预期的业务失败归约为状态。项目的 `handleRefreshRejection` 区分取消与意外失败，处理后不再抛错。
 
 ```tsx
 import { useCallback, useSyncExternalStore } from "react"

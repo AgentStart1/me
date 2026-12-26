@@ -10,8 +10,8 @@
 
 ## 设计与验证
 
-- [Host 约定](skills/client-ui-best-practices/SKILL.md#host-约定)说明功能状态、一次性副作用、订阅与任务归属。轻量协调可复用主线程或事件循环。
-- [刷新与取消](skills/client-ui-best-practices/SKILL.md#刷新与取消)区分当前请求取消、后续请求接管与 Host 关闭。示例分别展示 [Android 协程](skills/client-ui-best-practices/references/android-kotlin.md)、[Swift actor](skills/client-ui-best-practices/references/ios-swift.md)、[React 订阅](skills/client-ui-best-practices/references/react.md)与[桌面事件循环](skills/client-ui-best-practices/references/desktop.md)。
+- [Host 约定](skills/client-ui-best-practices/SKILL.md#host-约定)说明功能状态、一次性副作用与订阅。业务任务统一由 Host 启动和管理。轻量协调可复用主线程或事件循环。
+- [刷新与取消](skills/client-ui-best-practices/SKILL.md#刷新与取消)区分当前请求取消、后续请求接管与 Host 关闭。示例涵盖 [Android 协程](skills/client-ui-best-practices/references/android-kotlin.md)、[Swift actor](skills/client-ui-best-practices/references/ios-swift.md) 和 [React 订阅](skills/client-ui-best-practices/references/react.md)。[桌面参考](skills/client-ui-best-practices/references/desktop.md)说明事件循环、窗口归属与无障碍验证。
 - [验证指引](skills/client-ui-best-practices/SKILL.md#验证)区分 Host 单元测试、框架原生进程内 UI 测试和真实系统交互。
 
 ## 审查与实现
