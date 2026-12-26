@@ -95,9 +95,7 @@ class ResourceReader {
 
 构造时就用 [`allSettled`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled) 记录读取结果，避免首个等待者到来前发生未处理的拒绝。同步回调直接调用 `reader.close()`。中止信号立即生效，重复调用不会重复触发中止。底层操作须响应信号，在自己的 `finally` 中完成必要清理后再结束。
 
-`resolve()` 在成功交付前再次检查中止信号。提前等待关闭时，即使读取已有结果，也要等到发起关闭。
-
-需要确认结束时，再调用 `await reader.waitClosed()`，检查返回的 `status` 和失败时的 `reason`。返回值供所有者检查读取和清理的结果。需要报告失败时由所有者检查拒绝原因，放弃等待或等待超时不会影响清理。事件循环必须继续运行，不能依赖页面卸载后仍有机会执行异步代码。
+`resolve()` 在成功交付前再次检查中止信号。需要确认读取和清理结束时，由所有者调用 `await reader.waitClosed()`，检查返回的 `status` 和失败时的 `reason`。即使读取已有结果，提前等待仍须等到发起关闭。放弃等待或等待超时不影响清理。事件循环必须继续运行，不能依赖页面卸载后仍有机会执行异步代码。
 
 ## 官方参考
 

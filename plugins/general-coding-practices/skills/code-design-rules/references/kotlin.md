@@ -42,12 +42,10 @@ sealed interface LoadState<out T> {
 
 结果必须非空时使用 `Success<Result>`；仅当不存在结果也是合法成功时，才使用 `Success<Result?>`。通过已有状态管理者（例如 `StateFlow`）发布快照，不修改已发布快照背后的对象。
 
-若多个请求会相互取代，可让 `Loading` 携带请求标识，或在状态管理者中保存标识。更新 `StateFlow` 前先核对标识。
-
 ## 并发安全
 
 - 协程路径中避免 `synchronized`、监视器锁、`wait`/`notify`/`notifyAll` 和 `ReentrantLock`。优先采用明确的状态归属、actor、不可变快照、`Mutex.withLock` 或 channel。状态更新锁内避免执行可挂起的 I/O。
-- 生命周期作用域限定任务存活时间，但不能阻止旧请求在新请求之后发布结果。在状态管理者提交结果时检查请求标识或代次。
+- 生命周期作用域只限定任务存活时间，无法阻止旧结果覆盖新状态。请求会互相取代时，可把请求标识或代次保存在 `Loading` 或状态管理者中，状态管理者必须在提交结果（如更新 `StateFlow`）前核对。
 
 ## 接口文档与验证
 
