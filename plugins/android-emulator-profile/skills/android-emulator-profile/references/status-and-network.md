@@ -4,7 +4,7 @@
 
 ## 状态与屏幕预览
 
-在支持 MCP Apps 的宿主应用全局侧栏或对话标签页打开 **Android Emulators**，或调用 `android_emulator_status`。只读面板列出已配置 AVD 和已连接模拟器，包括启动就绪状态、序列号、Android 和 API 版本、ABI、配置内存及分辨率。支持过滤、手动刷新，以及可见时每十秒自动刷新。探测失败保持未知或不可用。面板显示断开连接仅表示未观察到 ADB 连接，不能据此判断进程已停止。
+在支持 MCP Apps 的宿主应用全局侧栏打开 **Android Emulators**，或调用 `android_emulator_status`。只读面板列出已配置 AVD 和已连接模拟器，包括启动就绪状态、序列号、Android 和 API 版本、ABI、配置内存及分辨率。支持过滤、手动刷新，以及可见时每十秒自动刷新。探测失败保持未知或不可用。面板显示断开连接仅表示未观察到 ADB 连接，不能据此判断进程已停止。
 
 已启动的模拟器可使用 **Capture screen**。每次点击以明确序列号调用仅供应用使用的 `android_emulator_screenshot`，通过 `adb exec-out screencap -p` 捕获一张 PNG。刷新不会截屏，不在设备保存截图，也拒绝真实手机。关闭预览即丢弃显示图像。面板不会启动、停止、重置或解锁模拟器。
 

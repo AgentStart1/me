@@ -8,7 +8,7 @@ from mcp.server.apps import APP_MIME_TYPE, Apps
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.resources import TextResource
 from mcp_types import ToolAnnotations, CallToolResult, TextContent, Annotations, ImageContent
-from openai_mcp_extensions import OpenAIExtensions, OpenAIGlobalEntrypoint, OpenAIThreadEntrypoint, OpenAIUiToolMetadata
+from openai_mcp_extensions import OpenAIExtensions, OpenAIGlobalEntrypoint, OpenAIUiToolMetadata
 from emulator_status import collect_status
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,9 +20,9 @@ apps.add_resource(TextResource(uri=URI, name="Android Emulators", mime_type=APP_
 
 @apps.tool(name="android_emulator_status", title="Android Emulators", resource_uri=URI,
     annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
-    meta={"openai/ui": OpenAIUiToolMetadata(entrypoints=[OpenAIGlobalEntrypoint(), OpenAIThreadEntrypoint()]).model_dump(by_alias=True, exclude_none=True)})
+    meta={"openai/ui": OpenAIUiToolMetadata(entrypoints=[OpenAIGlobalEntrypoint()]).model_dump(by_alias=True, exclude_none=True)})
 def status() -> CallToolResult:
-    """Read local Android status for the conversation panel without changing device state."""
+    """Read Android emulator inventory, ADB connectivity and readiness without changing device state."""
     snapshot = collect_status()
     return CallToolResult(structured_content=snapshot,
         content=[TextContent(type="text", text=json.dumps(snapshot), annotations=Annotations(audience=["assistant"]))])

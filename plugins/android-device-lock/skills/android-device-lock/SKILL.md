@@ -1,6 +1,6 @@
 ---
 name: android-device-lock
-description: 在共享 Android 真机或模拟器上运行测试、准备测试会话，或检查设备占用与租约归属时使用。适用于不同测试框架。仅在宿主机运行的 JVM 测试不触发。只查看模拟器清单或预览屏幕时也不触发。
+description: 在共享 Android 真机或模拟器上准备测试会话、安装或运行应用、执行测试、修改设备状态，或检查设备占用与租约归属时使用。仅运行宿主机 JVM 测试、查看模拟器清单或预览屏幕时不触发。
 ---
 
 # Android 设备锁
@@ -59,7 +59,7 @@ description: 在共享 Android 真机或模拟器上运行测试、准备测试�
 
 ## 只读租约状态
 
-查看设备占用、当前归属、任务或到期时间时，调用 `android_device_lock_status`，从全局侧栏或对话旁打开 **Device Leases**。MCP Apps 不可用时，用 Python 3 运行 `scripts/lock_status.py`，概述 JSON 快照。状态含义和 adb 查找顺序见[面板参考](references/device-leases.md)。
+查看设备占用、当前归属、任务或到期时间时，调用 `android_device_lock_status`，从全局侧栏打开 **Device Leases**。MCP Apps 不可用时，用 Python 3 运行 `scripts/lock_status.py`，概述 JSON 快照。状态含义和 adb 查找顺序见[面板参考](references/device-leases.md)。
 
 面板和 JSON 收集器按到期时间显示占用状态，未校验全部租约字段。不能据此确认归属、接管或释放锁。到期时锁目录可能仍在。设备离线或元数据不可读时，保留未知或不可用状态。工具结果和 UI 不得泄露归属令牌，也不得编造等待队列。
 
