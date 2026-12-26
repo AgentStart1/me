@@ -31,12 +31,11 @@ class LauncherTests(unittest.TestCase):
             output.mkdir(parents=True)
             (output / "index.html").write_text("owned-report-fixture")
             generation = '1' * 32
-            if mode == 'local':
-                first = output / 'generations' / generation
-                first.mkdir(parents=True)
-                (first / 'index.html').write_text('owned-report-fixture')
-                (first / 'asset.css').write_text('old-generation-asset')
-                (output / 'current.json').write_text(json.dumps({'generation': generation}))
+            first = output / 'generations' / generation
+            first.mkdir(parents=True)
+            (first / 'index.html').write_text('owned-report-fixture')
+            (first / 'asset.css').write_text('old-generation-asset')
+            (output / 'current.json').write_text(json.dumps({'generation': generation}))
             binary = fixture / "bin"
             binary.mkdir()
             (binary / "ngrok").write_text("#!/bin/bash\necho attempted > \"$TUNNEL_LOG\"\n"
@@ -55,8 +54,8 @@ class LauncherTests(unittest.TestCase):
             args = [sys.executable, str(script.with_suffix('.py')), '--port', str(port)]
             if plugin == 'test-report-sharing':
                 args += ['--project-dir', '..']
-            if mode == "local":
-                args.append("--local-only")
+            control = args.copy()
+            args += ['--local-only'] if mode == 'local' else ['--generation', generation]
             http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with log_file.open("wb") as log:
                 process = subprocess.Popen(args, env=env, stdout=log, stderr=log, cwd=nested,
@@ -76,18 +75,46 @@ class LauncherTests(unittest.TestCase):
                         time.sleep(0.1)
                     if mode == "local":
                         self.assertFalse((fixture / "tunnel.log").exists())
-                    if mode == 'local':
-                        second_id = '2' * 32
-                        second = output / 'generations' / second_id
-                        second.mkdir()
-                        (second / 'index.html').write_text('replacement-fixture')
-                        pending = output / 'next.json'
-                        pending.write_text(json.dumps({'generation': second_id}))
-                        os.replace(pending, output / 'current.json')
-                        with http.open(f'http://127.0.0.1:{port}/', timeout=2) as response:
-                            self.assertEqual(response.read(), b'replacement-fixture')
-                        with http.open(f'http://127.0.0.1:{port}/generations/{generation}/asset.css', timeout=2) as response:
-                            self.assertEqual(response.read(), b'old-generation-asset')
+                    root = f'http://127.0.0.1:{port}/'
+
+                    def denied(path):
+                        for method in ('GET', 'HEAD'):
+                            with self.assertRaises(urllib.error.HTTPError) as error:
+                                http.open(urllib.request.Request(root + path, method=method), timeout=2)
+                            self.assertEqual(error.exception.code, 404)
+
+                    def check_root(expected):
+                        with http.open(root, timeout=2) as response:
+                            self.assertEqual(response.read(), expected)
+
+                    denied('current.json')
+                    denied('generations/')
+                    asset = f'generations/{generation}/asset.css'
+                    with http.open(root + asset, timeout=2) as response:
+                        self.assertEqual(response.read(), b'old-generation-asset')
+                    second_id = '2' * 32
+                    second = output / 'generations' / second_id
+                    second.mkdir()
+                    if mode != 'local':
+                        session = log_file.read_text().split('Share session: ')[1].split()[0]
+                        denied(f'.share-{session}.json')
+                        pointer = output / f'.share-{session}.json'
+                        stale = pointer.read_bytes()
+                        switch = control + ['--session', session, '--switch-to', second_id]
+                        result = subprocess.run(switch, env=env, cwd=nested, capture_output=True)
+                        self.assertNotEqual(result.returncode, 0)
+                        check_root(b'owned-report-fixture')
+                    (second / 'index.html').write_text('replacement-fixture')
+                    pending = output / 'next.json'
+                    pending.write_text(json.dumps({'generation': second_id}))
+                    os.replace(pending, output / 'current.json')
+                    if mode != 'local':
+                        check_root(b'owned-report-fixture')
+                        denied(f'generations/{second_id}/index.html')
+                        subprocess.run(switch, env=env, cwd=nested, check=True)
+                    check_root(b'replacement-fixture')
+                    denied(asset)
+
                 finally:
                     if process.poll() is None:
                         process.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGTERM)
@@ -97,6 +124,13 @@ class LauncherTests(unittest.TestCase):
                         process.kill()
                         process.wait(timeout=5)
                         raise
+            self.assertFalse(list(output.glob(".share-*.json")))
+            if mode != 'local':
+                # Simulate a pointer left behind by an abruptly terminated launcher.
+                pointer.write_bytes(stale)
+                result = subprocess.run(switch, env=env, cwd=nested, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(pointer.read_bytes(), stale)
             self.assertEqual(process.returncode, 149 if os.name == 'nt' else 143)
             with socket.socket() as probe:
                 probe.settimeout(1)
