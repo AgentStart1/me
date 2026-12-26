@@ -104,28 +104,29 @@ class ItemAdapter(
 
 ## 列表状态与生命周期
 
-- 页面状态放在 adapter 外：加载、空、内容、错误、离线和刷新。
-- 用稳定 ID 表示行状态，不用位置。
-- 选中、展开、滑动状态和待执行操作由独立于框架的 Host 管理，再映射到不可变 UI 模型。ViewModel 可将 Host 生命周期和状态适配到 Android。
-- 条目回调经 UI 适配层进入独立于框架的 Host。导航和其他副作用留在 Host 副作用通道，由视图呈现。
+- 在 adapter 外管理加载、空、内容、错误、离线和刷新等页面状态。沿用项目已有的状态管理方式，保持状态更新和行模型映射独立于 Android 框架。
+- 用稳定 ID 记录选中、展开、滑动状态和待执行操作，不用位置。将行状态映射为不可变的 UI 模型，再提交给 adapter。
+- adapter 通过回调报告条目事件，由页面转交给相应的处理逻辑。例如，用户点击展开按钮时，按条目 ID 更新展开状态，再提交新的行模型。不要只修改当前 ViewHolder 中的控件。
+- 将导航等一次性请求与可重复渲染的列表状态分开传递。由处理逻辑发出请求，视图负责执行。重新绑定条目时不能重复触发这些操作。
+- 按项目已有的生命周期管理列表状态。页面已使用 `ViewModel` 时，可通过它在视图重建期间保留状态。
 - 每个视图生命周期只创建一次 adapter，通常在 `onViewCreated`。
 - 在 `onDestroyView` 清除 binding 引用。
 - 通过 `viewLifecycleOwner.repeatOnLifecycle` 收集 flow。
 
 ## Paging 与分区组合
 
-在 Fragment 视图生命周期内收集 `Flow<PagingData<T>>`，将每代数据交给 `PagingDataAdapter`。
+在 Fragment 的 `onViewCreated` 中启动收集，将每代分页数据提交给 adapter。示例中的 `pages` 是项目提供的 `Flow<PagingData<ItemUiModel>>`，`pagingAdapter` 是接收该行类型的 `PagingDataAdapter`。
 
 ```kotlin
 viewLifecycleOwner.lifecycleScope.launch {
     viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-        host.items.collectLatest(adapter::submitData)
+        pages.collectLatest(pagingAdapter::submitData)
     }
 }
 ```
 
 - 前置和后置加载的页眉、页脚、重试及分页结束 UI 使用 `LoadStateAdapter`。
-- 页面级加载、空状态和错误状态观察 `adapter.loadStateFlow`。
+- 页面级加载、空状态和错误状态观察 `pagingAdapter.loadStateFlow`。
 - 不在 adapter 内混用 Paging 快照与手动可变列表。
 - 各区段的管理责任、加载状态或更新节奏独立时，页眉、内容、空行和页脚使用 `ConcatAdapter`。
 
@@ -143,6 +144,6 @@ viewLifecycleOwner.lifecycleScope.launch {
 ## 验证
 
 - 单元测试自定义 `DiffUtil.ItemCallback` 的标识、内容相等和 payload 行为。
-- Host 列表映射与 adapter 渲染分别测试。
+- 分别测试列表状态到行模型的映射和 adapter 的绑定行为。例如，重排后检查展开状态是否仍属于同一条目，再检查回收重绑是否正确显示该状态且未重复触发导航。
 - Paging 测试 `PagingData` 转换和加载状态处理。
 - 只有变更影响行布局、选中、空或错误状态、加载状态呈现时，才添加 UI 或截图测试。

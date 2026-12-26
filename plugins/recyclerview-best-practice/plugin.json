@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "recyclerview-best-practice",
-  "version": "0.3.7-20261225203731",
+  "version": "0.3.7-20261226131609",
   "description": "Android RecyclerView 的 adapter、差异计算、分页、状态、前插锚点和性能指引。",
   "author": {
     "name": "Local Android Practices"

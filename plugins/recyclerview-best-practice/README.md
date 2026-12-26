@@ -6,7 +6,7 @@
 
 两项 skill 可以分别启用，按当前任务选择即可。
 
-- [RecyclerView 列表](skills/android-recyclerview-best-practice/SKILL.md)涵盖 adapter 选择、差异更新、回收、分页和行状态。功能状态与副作用由独立于框架的 Host 管理，Android ViewModel 可将 Host 适配到视图生命周期。
+- [RecyclerView 列表](skills/android-recyclerview-best-practice/SKILL.md)涵盖 adapter 选择、差异更新、回收、分页和行状态。沿用项目已有的状态管理方式。adapter 绑定不可变行模型，通过回调报告用户操作，视图负责执行导航等一次性操作。
 - [前插与哨兵行](skills/recyclerview-sentinel-viewholder/SKILL.md)用于诊断前插可见性、滚动锚定或插入动画问题，或处理明确的哨兵请求。先确认问题和布局条件。首行哨兵会改变插入位置，不能保证新条目可见。检查滚动和状态恢复，区分纯占位行与可交互的真实页眉。
 
 ## 使用项目的独立性
