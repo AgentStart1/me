@@ -14,9 +14,7 @@ from functools import partial
 from dataclasses import dataclass
 
 PLUGIN = Path(__file__).resolve().parents[1]
-# Only portable sources have plugin.json. Distributions import the adjacent copy.
-if (PLUGIN / 'plugin.json').is_file():
-    sys.path.insert(0, str(PLUGIN.parents[1] / 'scripts/report-sharing'))
+sys.path.insert(0, str(PLUGIN.parent / 'scripts'))
 
 from report_runtime import (
     run_cli, serve, find_tool, output_parser, render, timestamp, tool_command, write_json,

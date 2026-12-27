@@ -29,7 +29,6 @@ class PackageTests(unittest.TestCase):
         fixture = self.root / 'source'
         shutil.copytree(ROOT / 'plugins', fixture / 'plugins')
         shutil.copytree(ROOT / 'scripts/templates', fixture / 'scripts/templates')
-        shutil.copytree(ROOT / 'scripts/report-sharing', fixture / 'scripts/report-sharing')
         return fixture
 
     def test_utf8_documentation_survives_generation_without_locale_defaults(self):
@@ -68,27 +67,25 @@ class PackageTests(unittest.TestCase):
                 self.assertTrue((output / 'plugins/qemu-guests/container/Dockerfile').is_file())
                 self.assertTrue((output / 'plugins/qemu-guests/skills/qemu-guests/references/configuration-and-recovery.md').is_file())
 
-    def test_report_plugins_run_from_standalone_installs(self):
+    def test_report_generators_run_from_standalone_installs(self):
         for client in ('claude', 'codex'):
             output = self.root / ('me.' + client)
             build(client, output)
+            installed = self.root / client / 'report-sharing'
+            shutil.copytree(output / 'plugins/report-sharing', installed)
             for name, entries in {
                 'diff-sharing': ('generate-diff-report.py', 'generate-diff-site.py'),
                 'test-report-sharing': ('collect-test-results.py', 'generate-report-site.py'),
             }.items():
                 with self.subTest(client=client, plugin=name):
-                    installed = self.root / client / name
-                    shutil.copytree(output / 'plugins' / name, installed)
-                    scripts = installed / 'scripts'
-                    self.assertEqual((scripts / 'report_runtime.py').read_bytes(),
-                                     (ROOT / 'scripts/report-sharing/report_runtime.py').read_bytes())
+                    scripts = installed / name / 'scripts'
                     for entry in (*entries, 'start-ngrok.py'):
                         subprocess.run([sys.executable, '-E', '-S', scripts / entry, '--help'],
                                        cwd=self.root, stdout=subprocess.DEVNULL, check=True, timeout=15)
 
     def test_missing_report_runtime_preserves_existing_output(self):
         fixture = self.source_fixture()
-        (fixture / 'scripts/report-sharing/report_runtime.py').unlink()
+        (fixture / 'plugins/report-sharing/scripts/report_runtime.py').unlink()
         output = self.root / 'me.codex'
         marker = output / 'plugins/previous.txt'
         marker.parent.mkdir(parents=True)

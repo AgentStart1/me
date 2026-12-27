@@ -17,8 +17,7 @@
 /plugin install android-device-lock@me
 /plugin install general-coding-practices@me
 /plugin install client-ui-best-practices@me
-/plugin install test-report-sharing@me
-/plugin install diff-sharing@me
+/plugin install report-sharing@me
 /plugin install qemu-guests@me
 ```
 
@@ -39,6 +38,10 @@
 ```
 
 再按上方安装步骤添加 `storytellerF/me.claude`，重新安装所用插件。市场名称仍为 `me`。
+
+## 报告分享迁移
+
+安装 `report-sharing`，移除旧插件 `diff-sharing` 和 `test-report-sharing`。两个 skill 名称保持不变。直接调用脚本时，在新插件根目录下进入对应的 `diff-sharing/` 或 `test-report-sharing/` 子目录。
 
 ## 从 Kotlin 编码实践迁移
 

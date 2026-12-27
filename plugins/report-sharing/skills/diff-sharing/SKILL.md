@@ -26,7 +26,7 @@ description: 用户要求为 Git 分支、PR、提交或工作区变更生成可
 从目标仓库用绝对路径调用已安装插件的脚本。`DIFF_PLUGIN_ROOT` 仅在本会话中指向插件根目录。
 
 ```bash
-GIT_INCLUDE_UNCOMMITTED=false "${DIFF_PLUGIN_ROOT:?}/scripts/generate-diff-report.sh" \
+GIT_INCLUDE_UNCOMMITTED=false "${DIFF_PLUGIN_ROOT:?}/diff-sharing/scripts/generate-diff-report.sh" \
   --base-ref main --compare-ref HEAD
 ```
 
@@ -40,7 +40,7 @@ GIT_INCLUDE_UNCOMMITTED=false "${DIFF_PLUGIN_ROOT:?}/scripts/generate-diff-repor
 仅生成时不启动服务。用户需要预览或分享时，先核对本次快照。本地预览或受众不明确时必须传 `--local-only`，只在 `127.0.0.1` 提供站点。
 
 ```bash
-"${DIFF_PLUGIN_ROOT:?}/scripts/start-ngrok.sh" --local-only
+"${DIFF_PLUGIN_ROOT:?}/diff-sharing/scripts/start-ngrok.sh" --local-only
 ```
 
 - 本地预览在每次生成成功后自动切换。旧平面缓存先用 `generate-diff-site.sh` 生成快照。

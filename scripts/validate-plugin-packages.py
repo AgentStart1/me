@@ -44,7 +44,7 @@ def validate(client, output):
             assert re.fullmatch(r'[a-z][a-z0-9]*(?:\.[a-z][a-z0-9-]*)+', namespace)
         source = path.parent
         generated = output / 'plugins' / source.name
-        if source.name in builder.REPORT_PLUGINS:
+        if source.name == 'report-sharing':
             runtime = generated / 'scripts/report_runtime.py'
             assert runtime.is_file() and not runtime.is_symlink(), f'missing standalone runtime: {runtime}'
             assert runtime.read_bytes() == (ROOT / builder.REPORT_RUNTIME).read_bytes(), f'changed runtime: {runtime}'

@@ -17,8 +17,7 @@ codex plugin add android-emulator-profile@me
 codex plugin add android-device-lock@me
 codex plugin add general-coding-practices@me
 codex plugin add client-ui-best-practices@me
-codex plugin add test-report-sharing@me
-codex plugin add diff-sharing@me
+codex plugin add report-sharing@me
 codex plugin add qemu-guests@me
 ```
 
@@ -50,6 +49,10 @@ codex plugin marketplace remove me
 ```
 
 再按上方安装步骤添加 `storytellerF/me.codex`，重新安装所用插件。市场名称仍为 `me`。
+
+## 报告分享迁移
+
+安装 `report-sharing`，移除旧插件 `diff-sharing` 和 `test-report-sharing`。两个 skill 名称保持不变。直接调用脚本时，在新插件根目录下进入对应的 `diff-sharing/` 或 `test-report-sharing/` 子目录。
 
 ## 从 Kotlin 编码实践迁移
 

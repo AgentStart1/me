@@ -38,12 +38,12 @@ jobs:
   sharing:
     needs: coverage
     if: needs.coverage.outputs.runtime != 'false'
-    name: ${{ matrix.plugin }} tests
+    name: ${{ matrix.component }} tests
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        plugin: [diff-sharing, test-report-sharing]
+        component: [diff-sharing, test-report-sharing]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -52,11 +52,11 @@ jobs:
       - name: Run plugin shell tests
         shell: bash
         run: |
-          for test in plugins/${{ matrix.plugin }}/tests/test-*.sh; do
+          for test in plugins/report-sharing/${{ matrix.component }}/tests/test-*.sh; do
             bash "$test"
           done
-      - run: python3 tests/test-report-launchers.py "${{ matrix.plugin }}"
-      - run: python3 tests/test-report-python.py "${{ matrix.plugin }}"
+      - run: python3 tests/test-report-launchers.py "${{ matrix.component }}"
+      - run: python3 tests/test-report-python.py "${{ matrix.component }}"
       - run: python3 tests/test-report-snapshots.py
 
   report-browser:

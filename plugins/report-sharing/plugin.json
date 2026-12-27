@@ -1,0 +1,57 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "report-sharing",
+  "version": "0.1.0-20261227120442",
+  "description": "生成 Git 差异或测试结果报告，在本机浏览或通过 ngrok 分享。",
+  "author": {
+    "name": "me contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "code-review",
+    "diff",
+    "difftastic",
+    "git",
+    "ngrok",
+    "report-sharing",
+    "test-results"
+  ],
+  "extensions": {
+    "com.openai.codex": {
+      "skills": "./skills/",
+      "interface": {
+        "displayName": "报告分享",
+        "shortDescription": "浏览和分享代码差异与测试报告。",
+        "longDescription": "生成 Git 差异或测试结果报告，在本机浏览或通过 ngrok 分享。",
+        "developerName": "me contributors",
+        "category": "Developer Tools",
+        "capabilities": [
+          "Difftastic Diff Generation",
+          "Git Diff Fallback",
+          "Ngrok Tunnel",
+          "Test Reporting"
+        ],
+        "defaultPrompt": [
+          "展示当前分支相对主分支的代码差异。",
+          "汇总已有的测试结果并在本机预览。"
+        ],
+        "brandColor": "#2563EB"
+      }
+    },
+    "com.anthropic.claude": {
+      "skills": [
+        "./skills/"
+      ],
+      "skillFrontmatter": {
+        "diff-sharing": {
+          "context": "fork",
+          "agent": "diff-sharing-operator"
+        },
+        "test-report-sharing": {
+          "context": "fork",
+          "agent": "test-report-operator"
+        }
+      }
+    }
+  }
+}
