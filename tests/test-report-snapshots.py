@@ -141,7 +141,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(frozen.read_text(), 'first')
 
     def test_process_runtime_copies(self):
-        for plugin in ('android-emulator-profile', 'report-sharing'):
+        for plugin in ('test-environments/android-emulator-profile', 'report-sharing'):
             for name in ('command_tree.py', 'command-worker.py'):
                 self.assertEqual((ROOT / 'scripts/process-runtime' / name).read_bytes(),
                                  (ROOT / 'plugins' / plugin / 'scripts' / name).read_bytes())

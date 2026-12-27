@@ -18,24 +18,24 @@ PR 按相对合并基点的全部改动判断，推送到 `main` 时比较推送
 
 CI 变化时运行 `python tests/test-validation-workflow.py` 检查并发配置与运行时套件覆盖，运行 `python tests/test-runtime-changes.py` 验证变更范围判断。
 
-Shell 套件通过 `bash plugins/<plugin>/tests/test-*.sh` 逐文件运行；UI 套件在 UI 目录运行 `npm ci`、`npm run build` 和 `npm test`；浏览器及后端通过 `uv run --script <test.py>`。代理在 `plugins/qemu-guests/scripts/docker-proxy` 运行 `go test -race ./...`。容器作业需要 Docker 和 Linux 运行时，构建与执行命令见工作流步骤。
+Shell 套件通过 `bash plugins/<plugin>/<component>/tests/test-*.sh` 逐文件运行；UI 套件在 UI 目录运行 `npm ci`、`npm run build` 和 `npm test`；浏览器及后端通过 `uv run --script <test.py>`。代理在 `plugins/test-environments/qemu-guests/scripts/docker-proxy` 运行 `go test -race ./...`。容器作业需要 Docker 和 Linux 运行时，构建与执行命令见工作流步骤。
 
 ## Shell 边界回归测试
 
-复杂 Shell 回归驱动现使用 Python `unittest`。从 `me` 源码检出目录运行，需要 Python 3.10+ 和 PATH 中的 Bash（Windows 使用 Git Bash）。`BASH_TEST_BINARY` 可指定 Bash 可执行文件。包套件还需 `python -m pip install -r scripts/requirements-validation.txt`。例如 `python plugins/qemu-guests/tests/test-port-ranges.py -v` 运行一个套件；追加类名或测试名可选择单项约定。这些开发测试依赖仓库级辅助工具，不是独立安装后的插件命令。
+复杂 Shell 回归驱动现使用 Python `unittest`。从 `me` 源码检出目录运行，需要 Python 3.10+ 和 PATH 中的 Bash（Windows 使用 Git Bash）。`BASH_TEST_BINARY` 可指定 Bash 可执行文件。包套件还需 `python -m pip install -r scripts/requirements-validation.txt`。例如 `python plugins/test-environments/qemu-guests/tests/test-port-ranges.py -v` 运行一个套件；追加类名或测试名可选择单项约定。这些开发测试依赖仓库级辅助工具，不是独立安装后的插件命令。
 
 `tests/shell_test_support.py` 管理私有临时目录、可执行命令夹具和有限子进程等待。复用仓库 `scripts/process-runtime/command_tree.py`，在成功和失败后停止夹具后代进程：Unix 使用进程组，Windows 使用 Job Object。选择当前运行的 Python 解释器，不使用 Windows `python3` 应用别名。各插件 `tests/fixtures/` 模拟外部命令，不实现生产控制器或复制客户机模板。夹具通过原生控制器传递 Bash 命令时，传所选 Shell 的绝对 `$BASH` 路径。即使外层夹具运行在 Git Bash，裸 `bash` 仍可能解析到 Windows 系统 WSL 启动器。
 
 | 已迁移套件（通过 `python` 运行） | 保留的约定 |
 | --- | --- |
-| `plugins/android-emulator-profile/tests/test-install-sdk.py` | 项目归档保留、不使用 sudo、复用更新工具、升级备份 |
-| `plugins/android-emulator-profile/tests/test-start-avd-docker.py` | 真实配置、创建和启动 Shell 桥接，精确 AVD 名称，拒绝锁冲突和未授权擦除，配置与 argv 传递，首次启动和调整大小幂等性，Unix 取消 |
-| `plugins/android-device-lock/tests/test-device-lock.py` | 通过模拟 adb 执行真实 CLI 和远程模板：过期租约竞态、错误归属、续租、无效 JSON 或类型、发布失败、控制字符、超时诊断、guard 清理与恢复令牌 |
-| `plugins/qemu-guests/tests/test-apk-mirror-selection.py` | 自动和手动选择、HTTPS 验证、回退及无效输入 |
-| `plugins/qemu-guests/tests/test-port-ranges.py` | 平台、默认与显式边界，冲突，出站分离，渲染客户机监督器启动和恢复失败，seed 清理和信号清理 |
-| `plugins/qemu-guests/tests/test-sync-workspace.py` | 真实归档过滤和暂存传输，拒绝不安全目标和缺失源 |
-| `plugins/qemu-guests/tests/test-build-docker-proxy.py` | bootstrap 与交叉编译，失败构建或下载保留，暂存清理，跨虚拟机及输出根目录全局串行化，默认存储，超时、取消和拒绝陈旧归属 |
-| `plugins/qemu-guests/tests/test-vm-utils.py` | 模板渲染，Shell 配置、工具及加速边界，回调 guard，锁竞态，停止保护和 SSH 密钥恢复；已有源码接线检查仍单独标记 |
+| `plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py` | 项目归档保留、不使用 sudo、复用更新工具、升级备份 |
+| `plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py` | 真实配置、创建和启动 Shell 桥接，精确 AVD 名称，拒绝锁冲突和未授权擦除，配置与 argv 传递，首次启动和调整大小幂等性，Unix 取消 |
+| `plugins/test-environments/android-device-lock/tests/test-device-lock.py` | 通过模拟 adb 执行真实 CLI 和远程模板：过期租约竞态、错误归属、续租、无效 JSON 或类型、发布失败、控制字符、超时诊断、guard 清理与恢复令牌 |
+| `plugins/test-environments/qemu-guests/tests/test-apk-mirror-selection.py` | 自动和手动选择、HTTPS 验证、回退及无效输入 |
+| `plugins/test-environments/qemu-guests/tests/test-port-ranges.py` | 平台、默认与显式边界，冲突，出站分离，渲染客户机监督器启动和恢复失败，seed 清理和信号清理 |
+| `plugins/test-environments/qemu-guests/tests/test-sync-workspace.py` | 真实归档过滤和暂存传输，拒绝不安全目标和缺失源 |
+| `plugins/test-environments/qemu-guests/tests/test-build-docker-proxy.py` | bootstrap 与交叉编译，失败构建或下载保留，暂存清理，跨虚拟机及输出根目录全局串行化，默认存储，超时、取消和拒绝陈旧归属 |
+| `plugins/test-environments/qemu-guests/tests/test-vm-utils.py` | 模板渲染，Shell 配置、工具及加速边界，回调 guard，锁竞态，停止保护和 SSH 密钥恢复；已有源码接线检查仍单独标记 |
 | `tests/test-build-plugin-cli.py` | 两客户端启动器的帮助、无效参数、默认分派和输出覆盖 |
 | `tests/test-plugin-packages.py` | 独立报告的完整性、重新生成、不安全路径、无效路由和开发产物排除 |
 | `tests/test-report-launchers.py` | 六个独立插件及模式场景，保留各服务的启动、发布和取消生命周期；可选插件名过滤仍可用 |
@@ -46,16 +46,16 @@ Linux CI 保留这些运行时入口，Windows CI 也运行八个插件 Shell �
 
 ## 设备租约控制器
 
-Linux 和 Windows CI 都运行以下测试，覆盖[租约生命周期](../plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)，无需真实设备。
+Linux 和 Windows CI 都运行以下测试，覆盖[租约生命周期](../plugins/test-environments/skills/android-device-lock/references/lock-lifecycle.md)，无需真实设备。
 
-- `python plugins/android-device-lock/tests/test-controller.py` 检查参数、等待原因变化、取消回滚、令牌文件创建冲突、本地清理失败、同步后的到期检查和成功消息顺序。
-- `python plugins/android-device-lock/tests/test-device-lock.py` 通过模拟 adb 验证 CLI、并发抢占、归属校验和故障恢复。检查三个命令的默认同步与 `--no-sync`，以及等待期间不触发同步。同时注入元数据上传和远端回滚失败，检查两项诊断和令牌保留情况。注入 guard 清理或同步失败，确认返回非零、保留恢复令牌且不提前报告成功。重复释放时验证可再次同步且保留无法核对的令牌文件。模拟测试不覆盖真实设备断电后的持久化。
+- `python plugins/test-environments/android-device-lock/tests/test-controller.py` 检查参数、等待原因变化、取消回滚、令牌文件创建冲突、本地清理失败、同步后的到期检查和成功消息顺序。
+- `python plugins/test-environments/android-device-lock/tests/test-device-lock.py` 通过模拟 adb 验证 CLI、并发抢占、归属校验和故障恢复。检查三个命令的默认同步与 `--no-sync`，以及等待期间不触发同步。同时注入元数据上传和远端回滚失败，检查两项诊断和令牌保留情况。注入 guard 清理或同步失败，确认返回非零、保留恢复令牌且不提前报告成功。重复释放时验证可再次同步且保留无法核对的令牌文件。模拟测试不覆盖真实设备断电后的持久化。
 
 ## 模拟器配置控制器
 
 `profile_controller.py` 负责字面配置解码、工具查找、参数映射和原子 INI 替换。配置保留在字典或 Shell 关联映射中，与继承进程环境分离。只向工具转发明确的 Android 路径和显示约定。`start-avd.py` 管理单 AVD guard 和模拟器进程。Shell 安装编排只使用内部 `profile`、`tool`、`args` 桥接模式，不使用 eval。AVD 路径解析和 INI 读写由原生启动控制器直接调用。Windows 原生等待有限，让 Ctrl+Break 能进入清理；只终止自有进程树。
 
-运行已有模拟 SDK、模拟器 Python Shell 边界套件及 `python plugins/android-emulator-profile/tests/test-profile-controller.py`。原生测试覆盖空格和 Unicode 路径、CRLF、拒绝展开、参数、重复键、原生锁、竞争、失败和取消，以及忽略继承配置与擦除权限、拒绝批处理末尾反斜杠。Windows 和 Unix 均运行原生套件。Git Bash 冒烟的 Windows 信号覆盖交由该原生测试。
+运行已有模拟 SDK、模拟器 Python Shell 边界套件及 `python plugins/test-environments/android-emulator-profile/tests/test-profile-controller.py`。原生测试覆盖空格和 Unicode 路径、CRLF、拒绝展开、参数、重复键、原生锁、竞争、失败和取消，以及忽略继承配置与擦除权限、拒绝批处理末尾反斜杠。Windows 和 Unix 均运行原生套件。Git Bash 冒烟的 Windows 信号覆盖交由该原生测试。
 
 ## 作用域命令管理
 
@@ -63,7 +63,7 @@ Linux 和 Windows CI 都运行以下测试，覆盖[租约生命周期](../plugi
 
 `AvdSession` 管理配置串行化及命令作用域，清理失败保留 guard。QEMU 普通启动直接从 Shell 计划生成原生 argv，持久化带类型的原生启动证据，就绪前注册已验证进程。原生启动变体和结构化待定 PID 记录区分原生与旧 Shell PID，无需旁路标志文件。旧 Shell PID 保留转换路径；未知启动或身份失败仍阻止接管，并保留恢复信息。
 
-进程树改动通过模拟器 `test-command-tree.py` 与 `test-profile-controller.py`、报告 [快照和启动器套件](report-sharing.md) 以及 QEMU [生命周期套件](../plugins/qemu-guests/DEVELOPMENT.md#虚拟机生命周期与状态控制器) 验证。Windows Android 工具路径回归见下方的平台说明。
+进程树改动通过模拟器 `test-command-tree.py` 与 `test-profile-controller.py`、报告 [快照和启动器套件](report-sharing.md) 以及 QEMU [生命周期套件](../plugins/test-environments/qemu-guests/DEVELOPMENT.md#虚拟机生命周期与状态控制器) 验证。Windows Android 工具路径回归见下方的平台说明。
 
 ## Windows 文本与路径
 
@@ -94,10 +94,10 @@ Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和
 聚焦审计回归：
 
 ```bash
-python plugins/qemu-guests/tests/test-port-ranges.py
-python plugins/android-device-lock/tests/test-device-lock.py
-python plugins/android-emulator-profile/tests/test-start-avd-docker.py
-python plugins/android-emulator-profile/tests/test-install-sdk.py
+python plugins/test-environments/qemu-guests/tests/test-port-ranges.py
+python plugins/test-environments/android-device-lock/tests/test-device-lock.py
+python plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py
+python plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py
 bash plugins/report-sharing/test-report-sharing/tests/test-collect-test-results.sh
 python3 tests/test-report-launchers.py
 python3 tests/test-validation-workflow.py

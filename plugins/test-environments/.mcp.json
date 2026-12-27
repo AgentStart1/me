@@ -1,0 +1,31 @@
+{
+  "mcpServers": {
+    "android-emulator-profile-status": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--script",
+        "android-emulator-profile/scripts/status-server.py"
+      ],
+      "cwd": "."
+    },
+    "android-device-lock-status": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--script",
+        "android-device-lock/scripts/status-server.py"
+      ],
+      "cwd": "."
+    },
+    "qemu-docker-status": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--script",
+        "qemu-guests/scripts/status-server.py"
+      ],
+      "cwd": "."
+    }
+  }
+}
