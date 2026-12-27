@@ -21,7 +21,7 @@ class ControllerTests(unittest.TestCase):
     def controller(self, directory):
         return module.Controller(argparse.Namespace(lock_path="/data/local/tmp/test.lock.d", serial="fixture",
             token_file=str(Path(directory) / "owner.token"), project_dir="fixture", test_name="quoted ' 名称",
-            max_timeout_seconds=30, wait_timeout_seconds=0, poll_seconds=1, no_sync=False))
+            max_timeout_seconds=60, wait_timeout_seconds=0, poll_seconds=1, no_sync=False))
 
     def test_metadata_import_has_no_cli_side_effects(self):
         self.assertTrue(callable(module.metadata.decode))
@@ -37,6 +37,8 @@ class ControllerTests(unittest.TestCase):
             ("acquire", *token, "--", "fixture"),
             ("acquire", *token, "--lock-path", "/data/local/tmp/../other"),
             ("acquire", *token, "--poll-seconds", "0"),
+            *((mode, *token, "--max-timeout-seconds", seconds)
+              for mode in ("acquire", "renew") for seconds in ("1", "2", "59")),
             ("acquire", "--token-file", ""),
             ("acquire", *token, "--no"),
             ("acquire",), ("renew",), ("release",),

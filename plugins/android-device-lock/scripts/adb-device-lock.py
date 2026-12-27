@@ -19,6 +19,8 @@ import time
 from string import Template
 import uuid
 
+MIN_LEASE_SECONDS = 60
+
 spec = importlib.util.spec_from_file_location("lock_metadata", Path(__file__).with_name("lock-metadata.py"))
 metadata = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(metadata)
@@ -259,13 +261,17 @@ def main():
     for name, default in (("serial", ""), ("lock-path", "/data/local/tmp/android-device-test.lock.d"),
                           ("project-dir", os.getcwd()), ("test-name", "android-device-test")):
         parser.add_argument("--" + name, default=default)
-    for name, default in (("max-timeout-seconds", 1800), ("wait-timeout-seconds", 1800), ("poll-seconds", 5)):
+    parser.add_argument("--max-timeout-seconds", type=int, default=1800,
+                        help=f"lease duration for acquire and renew (seconds, minimum {MIN_LEASE_SECONDS}, default %(default)s)")
+    for name, default in (("wait-timeout-seconds", 1800), ("poll-seconds", 5)):
         parser.add_argument("--" + name, type=int, default=default)
     args = parser.parse_args()
     if not args.token_file:
         parser.error("--token-file must not be empty")
     if not re.fullmatch(r"/data/local/tmp/[^/]+(?:/[^/]+)*", args.lock_path) or any(part in (".", "..") for part in args.lock_path.split("/")):
         parser.error("lock path must name a directory below /data/local/tmp without parent traversal")
+    if args.mode in ("acquire", "renew") and args.max_timeout_seconds < MIN_LEASE_SECONDS:
+        parser.error(f"--max-timeout-seconds must be at least {MIN_LEASE_SECONDS} seconds for acquire and renew")
     if args.max_timeout_seconds <= 0 or args.poll_seconds <= 0 or args.wait_timeout_seconds < 0:
         parser.error("invalid lease duration, wait timeout or poll interval")
 

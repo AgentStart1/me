@@ -31,6 +31,14 @@ class DeviceLeaseTests(ShellTestCase):
         for name in ('device/test.lock.d', 'device/test.lock.d.guard', token):
             self.assert_missing(name)
 
+    def test_minimum_lease_duration(self):
+        for action in ("acquire", "renew"):
+            self.command(action, extra="--max-timeout-seconds 60")
+            record = json.loads(self.read("device/test.lock.d/lock.json"))
+            self.assertEqual(record["max_timeout_seconds"], 60)
+        self.command("release")
+        self.assert_released()
+
     def test_no_sync_skips_device_sync_for_each_command(self):
         for action in ('acquire', 'renew', 'release'):
             self.command(action, extra='--no-sync', env={'FAIL_SYNC': '1'})
