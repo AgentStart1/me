@@ -108,6 +108,18 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.command('release', token)
         self.assert_released(token)
 
+    def test_existing_token_is_not_reused_for_another_lock(self):
+        self.command('acquire')
+        before = self.read('owner.token')
+        result = self.command('acquire', extra='--lock-path /data/local/tmp/other.lock.d', status=2)
+        self.assertIn('already exists', result.stderr)
+        self.assertNotIn(before.strip(), result.stderr)
+        self.assertEqual(self.read('owner.token'), before)
+        self.assert_missing('device/other.lock.d')
+        self.assert_missing('device/other.lock.d.guard')
+        self.command('release')
+        self.assert_released()
+
     def test_wrong_owner_cannot_renew_or_release(self):
         self.command('acquire')
         before = self.read('device/test.lock.d/lock.json')

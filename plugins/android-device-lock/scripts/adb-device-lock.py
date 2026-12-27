@@ -32,6 +32,10 @@ class LeaseError(Exception):
         self.status = status
 
 
+class RetryableLeaseError(LeaseError):
+    """Acquisition may retry this observation before publishing a lease."""
+
+
 class Cancelled(Exception):
     def __init__(self, number):
         self.status = 128 + number
@@ -41,25 +45,19 @@ def utc_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def host_command(command):
-    """Allow executable shell entrypoints under Git Bash on Windows."""
-    if os.name != "nt":
-        return command
-    executable = command[0]
-    explicit = any(separator in executable for separator in ('/', '\\'))
-    candidates = [Path(executable)] if explicit else [Path(directory) / executable for directory in os.get_exec_path()]
-    for candidate in candidates:
-        if candidate.is_file():
-            if candidate.suffix.lower() in (".exe", ".com"):
+def adb_command():
+    """Honor a PATH-provided adb script under Git Bash on Windows."""
+    if os.name == "nt":
+        for directory in os.get_exec_path():
+            script = Path(directory) / "adb"
+            if script.is_file():
+                with script.open("rb") as source:
+                    if source.read(2) == b"#!":
+                        return [shutil.which("bash") or "bash", "-c", 'exec "$@"', "adb", str(script)]
                 break
-            with candidate.open("rb") as source:
-                if source.read(2) == b"#!":
-                    return [shutil.which("bash") or "bash", "-c", 'exec "$@"',
-                            "android-lease-command", str(candidate), *command[1:]]
-            break
-        if candidate.with_name(candidate.name + ".exe").is_file():
-            break
-    return command
+            if script.with_suffix(".exe").is_file():
+                break
+    return ["adb"]
 
 
 class Controller:
@@ -68,11 +66,11 @@ class Controller:
         self.path = args.lock_path
         self.record_path = self.path + "/lock.json"
         self.token_file = Path(args.token_file)
-        self.adb_args = ["adb"] + (["-s", args.serial] if args.serial else [])
+        self.adb_args = ["-s", args.serial] if args.serial else []
 
     def adb(self, *args, capture=False):
         try:
-            return subprocess.run(host_command(self.adb_args + list(args)), env={**os.environ, "MSYS_NO_PATHCONV": "1"},
+            return subprocess.run(adb_command() + self.adb_args + list(args), env={**os.environ, "MSYS_NO_PATHCONV": "1"},
                                   stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
         except OSError as error:
@@ -91,19 +89,19 @@ class Controller:
                             capture=True)
         state = result.stdout.strip()
         if result.returncode or state not in ("present", "absent"):
-            raise LeaseError(f"ADB failed to check {label}")
+            raise RetryableLeaseError(f"ADB failed to check {label}")
         return state == "present"
 
     def read(self):
         result = self.shell("cat " + shlex.quote(self.record_path) + " 2>/dev/null", capture=True)
         if result.returncode:
             if not self.exists(self.record_path, "lease metadata"):
-                raise LeaseError("Lease metadata is missing")
-            raise LeaseError("ADB failed to read lease metadata")
+                raise RetryableLeaseError("Lease metadata is missing")
+            raise RetryableLeaseError("ADB failed to read lease metadata")
         try:
             return metadata.decode(result.stdout)
         except (ValueError, TypeError) as error:
-            raise LeaseError("Lease metadata is invalid") from error
+            raise RetryableLeaseError("Lease metadata is invalid") from error
 
     def remove(self):
         return self.shell("rm -rf " + shlex.quote(self.path)).returncode == 0
@@ -113,8 +111,8 @@ class Controller:
         guard = self.path + ".guard"
         if self.shell("mkdir " + shlex.quote(guard)).returncode:
             if self.exists(guard, "mutation guard"):
-                raise LeaseError("Mutation guard exists")
-            raise LeaseError("ADB failed to create mutation guard. Guard absent on recheck")
+                raise RetryableLeaseError("Mutation guard exists")
+            raise RetryableLeaseError("ADB failed to create mutation guard. Guard absent on recheck")
         failure = None
         try:
             yield
@@ -147,6 +145,12 @@ class Controller:
         if not synced:
             raise LeaseError(f"{outcome}. Device sync failed. Persistence unconfirmed", 2)
 
+    def finish_publication(self, outcome, expires_at):
+        self.sync_device(outcome)
+        # Another caller may already have taken over. Never roll back after leaving the guard.
+        if time.time() >= expires_at:
+            raise LeaseError(f"{outcome}. Lease expired before completion. Owner token retained", 2)
+
     def publish(self, record):
         metadata.validate(record)
         template = Template(Path(__file__).with_name("lock.json.template").read_text(encoding="utf-8"))
@@ -161,6 +165,8 @@ class Controller:
                 raise LeaseError("Failed to publish lease metadata", 2)
 
     def acquire(self):
+        if self.token_file.exists():
+            raise LeaseError("Owner token file already exists. Use a new path", 2)
         self.connected()
         requested = utc_now()
         token = uuid.uuid4().hex
@@ -171,30 +177,33 @@ class Controller:
                 with self.guard():
                     if self.shell("mkdir " + shlex.quote(self.path)).returncode:
                         if not self.exists(self.path, "lease directory"):
-                            raise LeaseError("ADB failed to create lease directory")
+                            raise RetryableLeaseError("ADB failed to create lease directory")
                         record = self.read()
                         if record["expires_at_epoch"] > int(time.time()):
-                            raise LeaseError("Active lease")
+                            raise RetryableLeaseError("Active lease")
                         if not self.remove() or self.shell("mkdir " + shlex.quote(self.path)).returncode:
                             raise LeaseError("Failed to replace expired lease", 2)
+                    created_token = False
                     try:
-                        # Persist recovery ownership before publishing; never lose the token
-                        # when publication succeeds but a later cleanup fails.
-                        self.token_file.write_text(token + "\n", encoding="utf-8")
+                        # The path can become occupied while we wait for the device.
+                        with self.token_file.open("x", encoding="utf-8") as stream:
+                            created_token = True
+                            stream.write(token + "\n")
+                        expires_at = int(time.time()) + self.args.max_timeout_seconds
                         self.publish(dict(project_dir=self.args.project_dir, test_name=self.args.test_name,
                                           requested_at_utc=requested, acquired_at_utc=utc_now(),
                                           max_timeout_seconds=self.args.max_timeout_seconds,
-                                          expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
+                                          expires_at_epoch=expires_at,
                                           host=socket.gethostname(), pid=os.getpid(), adb_serial=self.args.serial,
                                           lock_path=self.path, owner_token=token))
-                    except (OSError, LeaseError, Cancelled):
-                        if self.remove():
+                    except (OSError, LeaseError, Cancelled) as error:
+                        if self.remove() and created_token:
                             self.token_file.unlink(missing_ok=True)
+                        if not created_token and isinstance(error, FileExistsError):
+                            raise LeaseError("Owner token file already exists. Use a new path", 2) from error
                         raise
                 break
-            except LeaseError as error:
-                if error.status != 1:
-                    raise
+            except RetryableLeaseError as error:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise LeaseError(f"Timed out waiting for Android device lock. Last reason: {error}") from error
@@ -202,7 +211,7 @@ class Controller:
                     last_reason = str(error)
                     print(f"Waiting for Android device lock. Reason: {last_reason}", file=sys.stderr)
                 time.sleep(min(self.args.poll_seconds, remaining))
-        self.sync_device("Lease published")
+        self.finish_publication("Lease published", expires_at)
         print("Acquired Android device lock", file=sys.stderr)
 
     def owned_record(self):
@@ -225,7 +234,7 @@ class Controller:
                           expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
                           adb_serial=self.args.serial, lock_path=self.path)
             self.publish(record)
-        self.sync_device("Renewal published")
+        self.finish_publication("Renewal published", record["expires_at_epoch"])
         print("Renewed Android device lock", file=sys.stderr)
 
     def release(self):

@@ -51,13 +51,63 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 controller.assert_not_called()
 
-    def test_explicit_shell_command_path(self):
-        with tempfile.TemporaryDirectory(prefix='lease command ') as directory:
-            entry = Path(directory) / 'adb'
-            entry.write_text('#!/usr/bin/env bash\nexit 17\n', encoding='utf-8', newline='\n')
-            entry.chmod(0o755)
-            command = module.host_command([str(entry)])
-            self.assertEqual(subprocess.run(command).returncode, 17)
+    def test_publication_expired_before_success(self):
+        for operation in ("acquire", "renew"):
+            for no_sync in (False, True):
+                with self.subTest(operation=operation, no_sync=no_sync), tempfile.TemporaryDirectory() as directory:
+                    controller = self.controller(directory)
+                    controller.args.no_sync = no_sync
+                    if operation == "renew":
+                        controller.token_file.write_text("fixture", encoding="utf-8")
+                    now = 100
+                    commands = []
+
+                    def adb(*args, capture=False):
+                        nonlocal now
+                        commands.append(args)
+                        if args == ("shell", "sync") or (no_sync and args[-1].startswith("rmdir ")):
+                            now = 160
+                        return subprocess.CompletedProcess(args, 0, "present")
+
+                    with patch.object(module.time, "time", side_effect=lambda: now), \
+                            patch.object(controller, "adb", side_effect=adb), \
+                            patch.object(controller, "read", return_value={"owner_token": "fixture"}), \
+                            patch.object(controller, "publish") as publish, patch.object(sys, "stderr", io.StringIO()) as log:
+                        with self.assertRaisesRegex(module.LeaseError, "Lease expired") as error:
+                            getattr(controller, operation)()
+                        self.assertEqual(error.exception.status, 2)
+                        publish.assert_called_once()
+                        record = publish.call_args.args[0]
+                        self.assertEqual(record["expires_at_epoch"], 160)
+                        self.assertEqual(controller.token_file.read_text().strip(), record["owner_token"])
+                        self.assertEqual(commands.count(("shell", "sync")), int(not no_sync))
+                        self.assertFalse(any(cmd[-1].startswith("rm -rf") for cmd in commands))
+                        self.assertEqual(log.getvalue(), "")
+
+    def test_token_created_by_another_caller_while_waiting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+
+            def shell(command):
+                if command == "mkdir " + controller.path:
+                    controller.token_file.write_text("other", encoding="utf-8")
+                return subprocess.CompletedProcess([], 0)
+
+            with patch.object(controller, "connected"), patch.object(controller, "shell", side_effect=shell) as remote, \
+                    patch.object(controller, "publish") as publish:
+                with self.assertRaisesRegex(module.LeaseError, "already exists"):
+                    controller.acquire()
+                self.assertEqual(controller.token_file.read_text(), "other")
+                publish.assert_not_called()
+                self.assertEqual([call.args[0] for call in remote.call_args_list[-2:]],
+                                 ["rm -rf " + controller.path, "rmdir " + controller.path + ".guard"])
+
+    def test_non_retryable_error_with_status_one_stops_acquisition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            with patch.object(controller, "connected"), patch.object(controller, "guard", side_effect=module.LeaseError("stop")):
+                with self.assertRaisesRegex(module.LeaseError, "^stop$"):
+                    controller.acquire()
 
     def test_publication_failure_retains_token_when_remote_delete_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -104,7 +154,7 @@ class ControllerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             controller = self.controller(directory)
             controller.args.wait_timeout_seconds = 1
-            errors = [module.LeaseError("Mutation guard exists"), module.LeaseError("Active lease")]
+            errors = [module.RetryableLeaseError("Mutation guard exists"), module.RetryableLeaseError("Active lease")]
             with patch.object(controller, "connected"), patch.object(controller, "guard", side_effect=errors), \
                     patch.object(module.time, "monotonic", side_effect=[0, 0, 1]), \
                     patch.object(module.time, "sleep"), patch.object(sys, "stderr", io.StringIO()) as output:
@@ -138,16 +188,17 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual(error.exception.status, 128 + signal.SIGINT)
                 self.assertIn("Failed to remove mutation guard", output.getvalue())
 
-    def test_python_shebang_preserves_arguments(self):
+    def test_adb_shebang_preserves_arguments(self):
         with tempfile.TemporaryDirectory(prefix="lease script ") as directory:
-            entry = Path(directory) / "python-entry"
+            entry = Path(directory) / "adb"
             interpreter = "python" if os.name == "nt" else "python3"
             entry.write_text(f"#!/usr/bin/env {interpreter}\nimport sys\n"
                              "assert sys.argv[1:] == ['space quote \" $value', '']\n"
                              "sys.exit(17)\n", encoding="utf-8", newline="\n")
             entry.chmod(0o755)
-            self.assertEqual(subprocess.run(module.host_command(
-                [str(entry), 'space quote " $value', ''])).returncode, 17)
+            with patch.dict(os.environ, {"PATH": directory + os.pathsep + os.environ["PATH"]}):
+                command = module.adb_command() + ['space quote " $value', '']
+                self.assertEqual(subprocess.run(command).returncode, 17)
 
 
 if __name__ == "__main__":

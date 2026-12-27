@@ -48,7 +48,7 @@ Linux CI 保留这些运行时入口，Windows CI 也运行八个插件 Shell �
 
 Linux 和 Windows CI 都运行以下测试，覆盖[租约生命周期](../plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)，无需真实设备。
 
-- `python plugins/android-device-lock/tests/test-controller.py` 检查参数、等待原因变化、取消回滚、本地清理失败和成功消息顺序。
+- `python plugins/android-device-lock/tests/test-controller.py` 检查参数、等待原因变化、取消回滚、令牌文件创建冲突、本地清理失败、同步后的到期检查和成功消息顺序。
 - `python plugins/android-device-lock/tests/test-device-lock.py` 通过模拟 adb 验证 CLI、并发抢占、归属校验和故障恢复。检查三个命令的默认同步与 `--no-sync`，以及等待期间不触发同步。注入 guard 清理或同步失败，确认返回非零、保留恢复令牌且不提前报告成功。重复释放时验证可再次同步且保留无法核对的令牌文件。模拟测试不覆盖真实设备断电后的持久化。
 
 ## 模拟器配置控制器
