@@ -31,6 +31,49 @@ class DeviceLeaseTests(ShellTestCase):
         for name in ('device/test.lock.d', 'device/test.lock.d.guard', token):
             self.assert_missing(name)
 
+    def test_no_sync_skips_device_sync_for_each_command(self):
+        for action in ('acquire', 'renew', 'release'):
+            self.command(action, extra='--no-sync', env={'FAIL_SYNC': '1'})
+        self.assert_missing('device/sync.log')
+        self.assert_released()
+
+    def test_acquire_sync_failure_keeps_published_lease_without_retry(self):
+        result = self.command('acquire', env={'FAIL_SYNC': '1'}, status=2)
+        self.assertIn('Lease published. Device sync failed. Persistence unconfirmed', result.stderr)
+        self.assertNotIn('Acquired Android device lock', result.stderr)
+        self.assertEqual(self.read('device/sync.log').splitlines(), ['sync'])
+        self.assert_missing('device/test.lock.d.guard')
+        self.assertIn(self.read('owner.token').strip(), self.read('device/test.lock.d/lock.json'))
+        self.command('release')
+        self.assert_released()
+
+    def test_renew_sync_failure_keeps_updated_record_and_token(self):
+        self.command('acquire')
+        before = self.read('owner.token')
+        result = self.command('renew', extra='--max-timeout-seconds 123', env={'FAIL_SYNC': '1'}, status=2)
+        self.assertIn('Renewal published. Device sync failed', result.stderr)
+        self.assertNotIn('Renewed Android device lock', result.stderr)
+        self.assertEqual(self.read('owner.token'), before)
+        record = json.loads(self.read('device/test.lock.d/lock.json'))
+        self.assertEqual(record['max_timeout_seconds'], 123)
+        self.assertEqual(record['owner_token'], before.strip())
+        self.assert_missing('device/test.lock.d.guard')
+
+    def test_release_can_retry_sync_after_remote_deletion(self):
+        self.command('acquire')
+        before = self.read('owner.token')
+        for outcome in ('Lease deleted', 'Lease already absent'):
+            result = self.command('release', env={'FAIL_SYNC': '1'}, status=2)
+            self.assertIn(outcome + '. Device sync failed. Persistence unconfirmed', result.stderr)
+            self.assertNotIn('Released Android device lock', result.stderr)
+            self.assertNotIn(before.strip(), result.stderr)
+            self.assertFalse(self.lease.exists())
+            self.assert_missing('device/test.lock.d.guard')
+            self.assertEqual(self.read('owner.token'), before)
+        self.command('release')
+        self.assertEqual(self.read('device/sync.log').splitlines(), ['sync'] * 4)
+        self.assertEqual(self.read('owner.token'), before)
+
     def test_invalid_lock_paths(self):
         for path in ('/data/local/tmp/', '/data/local/tmp/../other', '/data/local/tmp/./other', '/'):
             with self.subTest(path=path):
@@ -108,6 +151,7 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.assertIn('Active lease', result.stderr)
         self.assertNotIn(token, result.stdout + result.stderr)
         self.assert_missing('other.token')
+        self.assertEqual(self.read('device/sync.log').splitlines(), ['sync'])
         self.command('release')
 
     def test_missing_metadata_is_not_an_expired_lease(self):
@@ -187,6 +231,7 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         before = self.read('owner.token')
         result = self.command('release', env={'FAIL_GUARD_RMDIR': '1'}, status=2)
         self.assertNotIn('Released Android device lock', result.stdout + result.stderr)
+        self.assertEqual(self.read('device/sync.log').splitlines(), ['sync'])
         self.assertIn('Failed to remove mutation guard', result.stderr)
         self.assertNotIn(before.strip(), result.stdout + result.stderr)
         self.assertFalse(self.lease.exists())

@@ -7,6 +7,10 @@ case "$1" in
         echo device;;
     shell)
         case "$2" in
+            sync)
+                echo sync >> "$FAKE_DEVICE_ROOT/sync.log"
+                [ "${FAIL_SYNC:-0}" != 1 ] || exit 1
+                exit 0;;
             'rm -rf '*) [ "${FAIL_REMOTE_RM:-0}" != 1 ] || exit 1;;
             'rmdir '*) [ "${FAIL_GUARD_RMDIR:-0}" != 1 ] || exit 1;;
             'mkdir '*) [ "${FAIL_MKDIR:-0}" != 1 ] || exit 1;;

@@ -134,6 +134,17 @@ class Controller:
                 else:
                     raise LeaseError(message, 2)
 
+    def sync_device(self, outcome):
+        # The guard must already be gone. A failed sync cannot roll back the mutation.
+        if self.args.no_sync:
+            return
+        try:
+            synced = self.shell("sync").returncode == 0
+        except LeaseError:
+            synced = False
+        if not synced:
+            raise LeaseError(f"{outcome}. Device sync failed. Persistence unconfirmed", 2)
+
     def publish(self, record):
         metadata.validate(record)
         template = Template(Path(__file__).with_name("lock.json.template").read_text(encoding="utf-8"))
@@ -178,8 +189,7 @@ class Controller:
                         if self.remove():
                             self.token_file.unlink(missing_ok=True)
                         raise
-                print("Acquired Android device lock", file=sys.stderr)
-                return
+                break
             except LeaseError as error:
                 if error.status != 1:
                     raise
@@ -190,6 +200,8 @@ class Controller:
                     last_reason = str(error)
                     print(f"Waiting for Android device lock. Reason: {last_reason}", file=sys.stderr)
                 time.sleep(min(self.args.poll_seconds, remaining))
+        self.sync_device("Lease published")
+        print("Acquired Android device lock", file=sys.stderr)
 
     def owned_record(self):
         try:
@@ -211,6 +223,7 @@ class Controller:
                           expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
                           adb_serial=self.args.serial, lock_path=self.path)
             self.publish(record)
+        self.sync_device("Renewal published")
         print("Renewed Android device lock", file=sys.stderr)
 
     def release(self):
@@ -222,7 +235,8 @@ class Controller:
                 if not self.remove():
                     raise LeaseError("Failed to delete Android device lock; owner token retained for recovery")
 
-        # Only discard a verified token after both remote deletions have succeeded.
+        # Retrying release can confirm persistence even when the lease is already gone.
+        self.sync_device("Lease deleted" if exists else "Lease already absent")
         if not exists:
             print("No Android device lock exists. Local token file left unchanged.", file=sys.stderr)
             return
@@ -238,9 +252,10 @@ def cancellation_signals():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mode", choices=("acquire", "renew", "release"))
     parser.add_argument("--token-file", required=True, help="private owner token path for this lease")
+    parser.add_argument("--no-sync", action="store_true", help="skip device-wide sync after guard cleanup")
     for name, default in (("serial", ""), ("lock-path", "/data/local/tmp/android-device-test.lock.d"),
                           ("project-dir", os.getcwd()), ("test-name", "android-device-test")):
         parser.add_argument("--" + name, default=default)

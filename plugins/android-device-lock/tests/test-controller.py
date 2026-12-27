@@ -21,7 +21,7 @@ class ControllerTests(unittest.TestCase):
     def controller(self, directory):
         return module.Controller(argparse.Namespace(lock_path="/data/local/tmp/test.lock.d", serial="fixture",
             token_file=str(Path(directory) / "owner.token"), project_dir="fixture", test_name="quoted ' 名称",
-            max_timeout_seconds=30, wait_timeout_seconds=0, poll_seconds=1))
+            max_timeout_seconds=30, wait_timeout_seconds=0, poll_seconds=1, no_sync=False))
 
     def test_metadata_import_has_no_cli_side_effects(self):
         self.assertTrue(callable(module.metadata.decode))
@@ -38,6 +38,7 @@ class ControllerTests(unittest.TestCase):
             ("acquire", *token, "--lock-path", "/data/local/tmp/../other"),
             ("acquire", *token, "--poll-seconds", "0"),
             ("acquire", "--token-file", ""),
+            ("acquire", *token, "--no"),
             ("acquire",), ("renew",), ("release",),
         ]
         for arguments in cases:
@@ -75,15 +76,15 @@ class ControllerTests(unittest.TestCase):
                 at_cleanup = []
 
                 def adb(*args, capture=False):
-                    if args[0] == "shell" and args[1].startswith("rmdir "):
-                        at_cleanup.append((output.getvalue(), controller.token_file.exists()))
+                    if args[0] == "shell" and args[1].startswith(("rmdir ", "sync")):
+                        at_cleanup.append((args[1].split()[0], output.getvalue(), controller.token_file.exists()))
                     return subprocess.CompletedProcess(args, 0, "present\n")
 
                 with patch.object(controller, "adb", side_effect=adb), patch.object(sys, "stderr", output), \
                         patch.object(controller, "read", return_value={"owner_token": "fixture"}), \
                         patch.object(controller, "publish"):
                     getattr(controller, operation)()
-                self.assertEqual(at_cleanup, [("", True)])
+                self.assertEqual(at_cleanup, [("rmdir", "", True), ("sync", "", True)])
                 self.assertEqual(output.getvalue().strip(), f"{message} Android device lock")
                 self.assertEqual(controller.token_file.exists(), operation == "renew")
 
