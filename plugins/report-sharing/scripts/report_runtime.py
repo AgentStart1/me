@@ -1,4 +1,4 @@
-"""Standard-library report utilities; copied to each independently installed plugin."""
+"""Standard-library report utilities; shared by both report generators."""
 import argparse
 import functools
 from contextlib import contextmanager

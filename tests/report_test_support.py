@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = Path(os.environ.get("REPORT_TEST_PLUGINS", ROOT / "plugins"))
+PLUGINS = Path(os.environ.get("REPORT_TEST_PLUGINS", ROOT / "plugins")) / 'report-sharing'
 
 def published(output):
     pointer = output / 'current.json'

@@ -2,9 +2,9 @@
 
 `diff-sharing` 和 `test-report-sharing` 使用 Python 3.10+ 标准库控制器。同名 `.py` 入口负责参数解析、报告生成与收集、回环服务和隧道生命周期；`.sh` 只选择解释器并转发参数。公开隧道仍需要 ngrok 和凭据。
 
-两个插件在源码树中直接加载 `scripts/report-sharing/report_runtime.py`。构建 Codex 和 Claude 发行包时，打包器将该文件复制到各插件的 `scripts/` 目录，安装后各自独立运行。按[发行包验证](../DEVELOPMENT.md#构建与验证发行包)核对随包文件。维护的页面主体放在各插件 `templates/` 目录。
+两个生成器共用 `plugins/report-sharing/scripts/report_runtime.py`。源码和发行包使用相同布局。各组件目录下保留各自的 `scripts/`、`templates/` 和 `tests/`。按[发行包验证](../DEVELOPMENT.md#构建与验证发行包)检查独立安装。
 
-运行两个插件的轻量 Shell 兼容套件，以及 `python tests/test-report-python.py`、`python tests/test-report-snapshots.py`、`python tests/test-report-launchers.py` 和 `python tests/test-validation-workflow.py`。通过 `uv run --with playwright==1.62.0 playwright install --with-deps chromium` 安装浏览器，再运行 `uv run --script tests/test-report-browser.py`。Windows 将 Git Bash 加入 PATH，或通过 `BASH_TEST_BINARY` 指定其绝对可执行路径，以验证 Shell 分派约定（Windows CI 也这样避免 WSL `bash.exe` shim）。`PLAYWRIGHT_CHROMIUM_EXECUTABLE` 可选择已安装 Chromium。
+运行两个组件的轻量 Shell 兼容套件，以及 `python tests/test-report-python.py`、`python tests/test-report-snapshots.py`、`python tests/test-report-launchers.py` 和 `python tests/test-validation-workflow.py`。通过 `uv run --with playwright==1.62.0 playwright install --with-deps chromium` 安装浏览器，再运行 `uv run --script tests/test-report-browser.py`。Windows 将 Git Bash 加入 PATH，或通过 `BASH_TEST_BINARY` 指定其绝对可执行路径，以验证 Shell 分派约定（Windows CI 也这样避免 WSL `bash.exe` shim）。`PLAYWRIGHT_CHROMIUM_EXECUTABLE` 可选择已安装 Chromium。
 
 浏览器测试使用生成的本地快照和确定性的 Difftastic CLI 夹具，不使用真实 Difftastic 安装或公开隧道。每项浏览器约定有独立 unittest 结果。不使用共享设备或已有报告服务。
 
@@ -18,7 +18,7 @@
 | 原子发布失败、重叠快照和不可变链接资源 | `tests/test-report-snapshots.py` |
 | 回环服务与隧道生命周期、取消 | `tests/test-report-launchers.py` |
 | Shell 目标脚本、准确参数边界、退出状态传播 | `tests/test-report-python.py`（`ShellContracts`，使用记录解释器夹具） |
-| Shell 帮助、无效参数、解释器选择 | 插件 `tests/test-*.sh` 套件 |
+| Shell 帮助、无效参数、解释器选择 | 各组件 `tests/test-*.sh` 套件 |
 
 原生和浏览器套件共享 `tests/report_test_support.py` 夹具。源码字符串断言只用于明确的模板归属约束；交互断言在 Chromium 执行。覆盖检查器发现所有 `tests/test-report-*.py` 入口，并要求接入 CI。新约定保持独立命名，不在同一测试累加无关操作。
 
@@ -32,7 +32,7 @@
 
 ## 快照发布与清理
 
-两个报告插件均在私有相邻暂存目录构建完整站点，重命名为 `generations/<id>`，再原子替换 `current.json`。指针是发布边界。替换前失败保留旧站点；中断发布可能留下未引用的完整代次或相邻 `.building-*` 目录。手动移除前确认生成器已停止。站点组装复用完整不可变站点；旧平面缓存只物化发布一次。链接的资源文件和目录物化到快照；目录循环会中止构建，不替换旧版。不编辑或自动删除已发布代次。旧平面缓存需先生成快照才能提供 HTTP 访问。差异报告使用 `generate-diff-site.sh`，测试报告使用 `generate-report-site.sh`。
+两个报告生成器均在私有相邻暂存目录构建完整站点，重命名为 `generations/<id>`，再原子替换 `current.json`。指针是发布边界。替换前失败保留旧站点；中断发布可能留下未引用的完整代次或相邻 `.building-*` 目录。手动移除前确认生成器已停止。站点组装复用完整不可变站点；旧平面缓存只物化发布一次。链接的资源文件和目录物化到快照；目录循环会中止构建，不替换旧版。不编辑或自动删除已发布代次。旧平面缓存需先生成快照才能提供 HTTP 访问。差异报告使用 `generate-diff-site.sh`，测试报告使用 `generate-report-site.sh`。
 
 本地预览跟随 `current.json`。公开启动器用 `--generation <id>` 选择已核对的快照，每个会话独立维护 `.share-<session>.json`。从同一缓存运行 `start-ngrok.sh --session <session> --switch-to <id>` 可原子切换该会话。HTTP 根重定向到所选快照，只提供该目录的文件。切换后旧页面需从根地址重新打开，旧资源地址不会返回新版内容。
 

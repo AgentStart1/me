@@ -2,7 +2,7 @@
 
 从源仓库根目录运行下方命令。两个验证工作流在每个 PR、推送到 `main` 及手动触发时运行。[validate-client-packages.yml](../.github/workflows/validate-client-packages.yml)（Validate client packages）验证全部可移植源码和 Codex、Claude 发行包；[test-plugins.yml](../.github/workflows/test-plugins.yml)（Test plugins）检查每个运行时套件已接入 CI，并按变更范围运行套件。二者使用不同并发组，共同覆盖：
 
-- 全部八个可移植插件和两个客户端发行包，包括纯提示词插件、skill frontmatter、agent 路由、资源完整性、重新生成、CLI 行为及生成 Codex skill 检查。
+- 全部可移植插件和两个客户端发行包，包括纯提示词插件、skill frontmatter、agent 路由、资源完整性、重新生成、CLI 行为及生成 Codex skill 检查。
 - `diff-sharing`、`test-report-sharing` 在独立矩阵作业运行的 Shell 套件。
 - Android 状态 UI、后端、浏览器检查和模拟器启动回归。
 - QEMU 状态 UI、后端、浏览器检查和虚拟机 Shell 回归。
@@ -59,7 +59,7 @@ Linux 和 Windows CI 都运行以下测试，覆盖[租约生命周期](../plugi
 
 ## 作用域命令管理
 
-作用域命令运行时权威源码在 `scripts/process-runtime/`。修改后运行 `python scripts/sync-process-runtime.py`；`--check` 验证模拟器和两个报告插件中的随包副本。CLI 主线程创建交接推迟取消，直到句柄已归属。Windows 使用带启动门的 worker，在用户代码运行前加入关闭即终止的 Job Object；停止等待活动进程数为零。Unix 在根进程退出后仍清理整个进程组；命令不得 daemonize 或将 worker 脱离。持久 QEMU 服务使用已有阶段、代次和身份管理者，不使用作用域退出即终止抽象。
+作用域命令运行时权威源码在 `scripts/process-runtime/`。修改后运行 `python scripts/sync-process-runtime.py`；`--check` 验证模拟器、QEMU 和报告分享插件中的随包副本。CLI 主线程创建交接推迟取消，直到句柄已归属。Windows 使用带启动门的 worker，在用户代码运行前加入关闭即终止的 Job Object；停止等待活动进程数为零。Unix 在根进程退出后仍清理整个进程组；命令不得 daemonize 或将 worker 脱离。持久 QEMU 服务使用已有阶段、代次和身份管理者，不使用作用域退出即终止抽象。
 
 `AvdSession` 管理配置串行化及命令作用域，清理失败保留 guard。QEMU 普通启动直接从 Shell 计划生成原生 argv，持久化带类型的原生启动证据，就绪前注册已验证进程。原生启动变体和结构化待定 PID 记录区分原生与旧 Shell PID，无需旁路标志文件。旧 Shell PID 保留转换路径；未知启动或身份失败仍阻止接管，并保留恢复信息。
 
@@ -98,7 +98,7 @@ python plugins/qemu-guests/tests/test-port-ranges.py
 python plugins/android-device-lock/tests/test-device-lock.py
 python plugins/android-emulator-profile/tests/test-start-avd-docker.py
 python plugins/android-emulator-profile/tests/test-install-sdk.py
-bash plugins/test-report-sharing/tests/test-collect-test-results.sh
+bash plugins/report-sharing/test-report-sharing/tests/test-collect-test-results.sh
 python3 tests/test-report-launchers.py
 python3 tests/test-validation-workflow.py
 ```

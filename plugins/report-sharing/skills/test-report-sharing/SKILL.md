@@ -26,7 +26,7 @@ description: 将已有的 JUnit XML 或 HTML 测试报告收集为可浏览站�
 从目标项目用绝对路径调用已安装插件的脚本。`REPORT_PLUGIN_ROOT` 仅在本会话中指向插件根目录。
 
 ```bash
-"${REPORT_PLUGIN_ROOT:?}/scripts/collect-test-results.sh" --project-dir "$PWD"
+"${REPORT_PLUGIN_ROOT:?}/test-report-sharing/scripts/collect-test-results.sh" --project-dir "$PWD"
 ```
 
 - 目录循环或复制失败会中止整次收集，不发布部分结果。收集失败时不启动服务，也不把保留的旧快照当作本次结果。
@@ -37,7 +37,7 @@ description: 将已有的 JUnit XML 或 HTML 测试报告收集为可浏览站�
 仅收集时不启动服务。用户需要预览或分享时，先核对本次快照。本地预览或受众不明确时必须传 `--local-only`，只在 `127.0.0.1` 提供站点。
 
 ```bash
-"${REPORT_PLUGIN_ROOT:?}/scripts/start-ngrok.sh" --project-dir "$PWD" --local-only
+"${REPORT_PLUGIN_ROOT:?}/test-report-sharing/scripts/start-ngrok.sh" --project-dir "$PWD" --local-only
 ```
 
 - 本地预览在每次生成成功后自动切换。旧平面缓存先用 `generate-report-site.sh` 生成快照。

@@ -11,9 +11,9 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGINS = Path(os.environ.get('REPORT_TEST_PLUGINS', ROOT / 'plugins'))
-sys.path.insert(0, str(ROOT / 'scripts/process-runtime'))
-spec = importlib.util.spec_from_file_location('report_runtime', ROOT / 'scripts/report-sharing/report_runtime.py')
+PLUGINS = Path(os.environ.get('REPORT_TEST_PLUGINS', ROOT / 'plugins')) / 'report-sharing'
+sys.path.insert(0, str(PLUGINS / 'scripts'))
+spec = importlib.util.spec_from_file_location('report_runtime', PLUGINS / 'scripts/report_runtime.py')
 runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
 
@@ -141,7 +141,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(frozen.read_text(), 'first')
 
     def test_process_runtime_copies(self):
-        for plugin in ('android-emulator-profile', 'diff-sharing', 'test-report-sharing'):
+        for plugin in ('android-emulator-profile', 'report-sharing'):
             for name in ('command_tree.py', 'command-worker.py'):
                 self.assertEqual((ROOT / 'scripts/process-runtime' / name).read_bytes(),
                                  (ROOT / 'plugins' / plugin / 'scripts' / name).read_bytes())
