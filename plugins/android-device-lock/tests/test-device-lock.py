@@ -160,6 +160,16 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.assert_missing('device/test.lock.d.guard')
         self.assert_missing('device/sync.log')
 
+    def test_guard_cleanup_failure_preserves_local_token_creation_error(self):
+        result = self.command('acquire', 'missing-dir/owner.token', env={'FAIL_GUARD_RMDIR': '1'}, status=2)
+        self.assertIn('owner.token', result.stderr)
+        self.assertIn('Failed to remove mutation guard', result.stderr)
+        self.assertNotIn('Acquired Android device lock', result.stderr)
+        self.assert_missing('missing-dir/owner.token')
+        self.assert_missing('device/test.lock.d')
+        self.assertTrue((self.root / 'device/test.lock.d.guard').is_dir())
+        self.assert_missing('device/sync.log')
+
     def test_existing_guard_is_preserved(self):
         (self.root / 'device/test.lock.d.guard').mkdir()
         result = self.command('acquire', status=1)

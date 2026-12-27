@@ -116,7 +116,7 @@ class Controller:
         failure = None
         try:
             yield
-        except (LeaseError, Cancelled) as error:
+        except (OSError, LeaseError, Cancelled) as error:
             failure = error
             raise
         finally:
