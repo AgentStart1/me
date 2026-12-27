@@ -46,14 +46,10 @@ Linux CI 保留这些运行时入口，Windows CI 也运行八个插件 Shell �
 
 ## 设备租约控制器
 
-`android-device-lock/scripts/adb-device-lock.py` 提供 `acquire`、`renew` 和 `release`，均要求显式指定 `--token-file`。Shell 入口选择 Python 3.10+。调用方管理测试进程、续租和退出状态，参见[租约生命周期](../plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)。
-
-设备修改通过远程 mkdir guard 串行执行，`lock-metadata.py` 严格校验元数据。发布前写入本地令牌。释放时在 guard 内核对归属并删除租约，等 guard 清理和默认设备端 `sync` 成功后才删除已核对的本地令牌。三个操作均可用 `--no-sync` 显式跳过同步。模拟 adb 记录同步调用，验证等待期间不触发同步、同步失败保留恢复令牌、重复释放可再次同步。三个命令都在清理成功后报告成功，远程租约已不存在时不会删除无法核对的令牌文件。
-
-Linux 和 Windows CI 都运行以下测试，不需要真实设备。
+Linux 和 Windows CI 都运行以下测试，覆盖[租约生命周期](../plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)，无需真实设备。
 
 - `python plugins/android-device-lock/tests/test-controller.py` 检查参数、等待原因变化、取消回滚、本地清理失败和成功消息顺序。
-- `python plugins/android-device-lock/tests/test-device-lock.py` 通过模拟 adb 验证 CLI、并发抢占与故障恢复。单独让 guard 的 rmdir 失败，确认控制器返回非零、保留恢复令牌且不提前报告成功。测试不覆盖真实设备断电后的持久化。
+- `python plugins/android-device-lock/tests/test-device-lock.py` 通过模拟 adb 验证 CLI、并发抢占、归属校验和故障恢复。检查三个命令的默认同步与 `--no-sync`，以及等待期间不触发同步。注入 guard 清理或同步失败，确认返回非零、保留恢复令牌且不提前报告成功。重复释放时验证可再次同步且保留无法核对的令牌文件。模拟测试不覆盖真实设备断电后的持久化。
 
 ## 模拟器配置控制器
 
