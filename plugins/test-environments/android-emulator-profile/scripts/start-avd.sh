@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-candidates=(python3 python)
-[ -z "${ANDROID_PROFILE_PYTHON:-}" ] || candidates=("$ANDROID_PROFILE_PYTHON")
-for candidate in "${candidates[@]}"; do
-    if command -v "$candidate" >/dev/null 2>&1 &&
-       "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
-        exec "$candidate" "$SCRIPT_DIR/start-avd.py" "$@"
-    fi
-done
-echo 'Error: Python 3.10+ is required; set ANDROID_PROFILE_PYTHON to a working interpreter.' >&2
-exit 1
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+binary="$(node "$root/android-tools.mjs" android-emulator-profile path)"
+exec "$binary" start-avd "$@"

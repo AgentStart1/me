@@ -4,9 +4,21 @@
 
 从[插件内的 `android-device-lock/` 目录](../SKILL.md#独立于项目执行)定位以下入口，在目标项目原工作目录调用。
 
-- `scripts/adb-device-lock.py` 是 Python 3.10+ 控制器，Windows 和 Unix 均可直接调用。兼容入口 `scripts/adb-device-lock.sh` 依次尝试 `python3` 和 `python`，也可用 `ANDROID_DEVICE_LOCK_PYTHON` 显式选择。两者均支持 `acquire`、`renew` 和 `release`，参数相同。
+- `scripts/adb-device-lock.sh` 支持 `acquire`、`renew` 和 `release`。无 Bash 时，通过 `node "$DEVICE_LOCK_PLUGIN_ROOT/../android-tools.mjs" android-device-lock` 追加相同子命令和参数。
 - 运行租约控制器时，确保当前环境可直接执行 `adb`。面板参考中的 `adb` 查找规则仅适用于只读状态收集器。
-- Git Bash 启动器保留设备端 Android 路径，Python 控制器使用原生临时文件路径上传元数据。Windows 上带 shebang 的 adb 脚本由 Git Bash 按原参数执行，声明的解释器须在其环境中可用。
+- Git Bash 启动器保留设备端 Android 路径，Rust 控制器使用原生临时文件路径上传元数据。Windows 上带 shebang 的 adb 脚本由 Git Bash 按原参数执行，声明的解释器须在其环境中可用。
+
+## 更新与验证
+
+```bash
+launcher="$DEVICE_LOCK_PLUGIN_ROOT/../android-tools.mjs"
+node "$launcher" android-device-lock update
+node "$launcher" android-device-lock --version
+```
+
+- `update` 获取[上游稳定版](https://github.com/storytellerF/android-device-lock/releases)。指定版本时用 `update --tag "$TAG"`。用户要求主分支构建时用 `update --main`，需要已登录的 GitHub CLI。尚无稳定版时，首次使用和默认更新会尝试下载最近成功的 `main` 推送产物。
+- 核对更新输出的标签或提交及 SHA-256，再用 `--version` 确认程序能执行。`path` 可定位已校验的程序。正在运行的面板在重新连接 MCP 服务后使用新版。
+- 支持 Linux、macOS、Windows 的 x64 和 ARM64。产物按平台缓存在用户目录，校验失败时不切换。若上游尚无可用构建、平台不支持或下载失败，报告具体原因，不在目标项目中临时实现工具。
 
 ## 参数与锁路径
 
@@ -82,7 +94,7 @@
 
 ## 只读排查与恢复
 
-1. 核对设备序列号和锁路径，确认 adb 连接可用。检查本次测试进程、后台会话和续租器是否仍在运行。租约中的 PID 来自获取命令，命令退出不代表测试结束。Windows 的 Git Bash 强制终止原生 Python 时也可能中断清理。
+1. 核对设备序列号和锁路径，确认 adb 连接可用。检查本次测试进程、后台会话和续租器是否仍在运行。租约中的 PID 来自获取命令，命令退出不代表测试结束。Windows 的 Git Bash 强制终止原生程序 时也可能中断清理。
 2. 查看[租约快照](device-leases.md)，再分别检查租约目录和同名 `.guard`。下面的 Bash 命令仅检查默认路径。使用自定义路径时按实际路径核查，避免把未经转义的值拼入远端脚本。命令失败或结果不完整时按未知状态处理。
 
 ```bash

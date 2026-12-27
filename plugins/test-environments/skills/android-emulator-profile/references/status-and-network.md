@@ -10,14 +10,14 @@
 
 ## 本地运行环境
 
-安装 [uv](https://docs.astral.sh/uv/)，让 ADB 在 MCP 服务所在环境可用。兼容宿主应用会根据清单自动注册本地 stdio 服务。手动排查时按需选择一条命令。
+安装 Node.js 22.18+，让 ADB 在 MCP 服务所在环境可用。兼容宿主应用会根据清单自动注册本地 stdio 服务。手动排查时按需选择一条命令。
 
 ```bash
 # 手动启动本地 MCP 服务
-uv run --script scripts/status-server.py
+node ../android-tools.mjs android-emulator-profile serve
 
 # 宿主应用无法呈现 MCP Apps 时直接读取 JSON
-python3 scripts/emulator_status.py
+node ../android-tools.mjs android-emulator-profile status
 ```
 
 ADB 查找依次考虑 `ANDROID_ADB_COMMAND`、PATH、`ANDROID_HOME`、`ANDROID_SDK_ROOT` 和 `~/android-sdk`。常用 ADB 服务环境变量仍可用。调用 ADB 可能启动本地服务。AVD 清单优先使用 `ANDROID_AVD_HOME` 或 `ANDROID_USER_HOME`，回退到 `~/.android/avd`。只读取已有 `.ini`，不执行配置文件或重写配置。

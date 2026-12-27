@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGINS = ('test-environments/android-emulator-profile', 'report-sharing', 'test-environments/qemu-guests')
+PLUGINS = ('report-sharing', 'test-environments/qemu-guests')
 FILES = ('command_tree.py', 'command-worker.py')
 
 

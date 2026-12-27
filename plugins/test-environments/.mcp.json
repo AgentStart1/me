@@ -1,20 +1,20 @@
 {
   "mcpServers": {
     "android-emulator-profile-status": {
-      "command": "uv",
+      "command": "node",
       "args": [
-        "run",
-        "--script",
-        "android-emulator-profile/scripts/status-server.py"
+        "android-tools.mjs",
+        "android-emulator-profile",
+        "serve"
       ],
       "cwd": "."
     },
     "android-device-lock-status": {
-      "command": "uv",
+      "command": "node",
       "args": [
-        "run",
-        "--script",
-        "android-device-lock/scripts/status-server.py"
+        "android-tools.mjs",
+        "android-device-lock",
+        "serve"
       ],
       "cwd": "."
     },
