@@ -1,9 +1,9 @@
 ---
-name: client-ui-best-practices
+name: ui-state-and-lifecycle
 description: 在移动端、Web 和桌面框架中实现、测试、调试、审查或重构客户端 UI 状态、异步行为、生命周期、渲染及 UI 线程性能时使用。
 ---
 
-# 客户端 UI 最佳实践
+# UI 状态与生命周期
 
 功能行为由独立于 UI 框架的 `Host` 管理。UI 观察并渲染状态，调用 Host 操作。
 

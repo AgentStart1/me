@@ -2,7 +2,7 @@
 
 从源仓库根目录运行下方命令。两个验证工作流在每个 PR、推送到 `main` 及手动触发时运行。[validate-client-packages.yml](../.github/workflows/validate-client-packages.yml)（Validate client packages）验证全部可移植源码和 Codex、Claude 发行包；[test-plugins.yml](../.github/workflows/test-plugins.yml)（Test plugins）检查每个运行时套件已接入 CI，并按变更范围运行套件。二者使用不同并发组，共同覆盖：
 
-- 全部八个可移植插件和两个客户端发行包，包括纯提示词插件、skill frontmatter、agent 路由、资源完整性、重新生成、CLI 行为及生成 Codex skill 检查。
+- 全部可移植插件和两个客户端发行包，包括纯提示词插件、skill frontmatter、agent 路由、资源完整性、重新生成、CLI 行为及生成 Codex skill 检查。
 - `diff-sharing`、`test-report-sharing` 在独立矩阵作业运行的 Shell 套件。
 - Android 状态 UI、后端、浏览器检查和模拟器启动回归。
 - QEMU 状态 UI、后端、浏览器检查和虚拟机 Shell 回归。
@@ -84,8 +84,8 @@ Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和
 | android-device-lock | 单靠原子 mkdir 无法串行化过期接管或令牌读取与删除竞态。设备 guard 现覆盖全部修改和原子元数据发布。随包 JSON 模板通过共享元数据工具渲染明确 JSON 编码的占位值。严格 JSON、类型检查拒绝损坏、不完整、重复键或非有限记录；引号和控制字符经 Python 3 完整往返。未知元数据和中断 guard 保留，超时报告最后一次失败原因，不输出令牌。所有参与者使用相同版本的工具。 |
 | diff-sharing | ngrok 缺失或认证失败时，文档所述本地回退现可执行。验证 Python 3 别名，显式绑定回环，支持仅本地预览，取消只清理自有子进程。修正 agent 错误的站点生成器文件名。 |
 | test-report-sharing | 同样修正服务、认证和生命周期；文档中的目录别名现可用。XML 复制创建目标、保留不同路径的同名文件，只统计成功复制。先处理父 HTML 根目录，避免重复复制；输出不能递归收集自身。站点链接嵌套 XML。 |
-| client-ui-best-practices | Kotlin、Swift 示例保留取消并拒绝被取代的完成结果。串行执行器、actor 不会让跨挂起点的整个请求串行化，React 有相同异步顺序要求。明确可移植与客户端路由措辞。 |
-| recyclerview-best-practice | 在 adapter 外按稳定 ID 管理行状态，分别验证行模型映射与绑定行为。导航等一次性操作由视图执行，重绑不重复触发。使用哨兵时，列表停在起点应能自然看到前插的新行，停在其他位置应保留阅读位置。不因前插自动滚动或打断用户操作。Paging 哨兵须在分页流中作为真实页眉行随首批内容展示，禁止用 `insertHeaderItem` 实现哨兵。禁止直接使用 `ConcatAdapter`，只允许经 Paging 的首尾加载状态便捷方法间接使用。 |
+| client-ui-best-practices（状态与生命周期） | Kotlin、Swift 示例保留取消并拒绝被取代的完成结果。串行执行器、actor 不会让跨挂起点的整个请求串行化，React 有相同异步顺序要求。明确可移植与客户端路由措辞。 |
+| client-ui-best-practices（RecyclerView） | 在 adapter 外按稳定 ID 管理行状态，分别验证行模型映射与绑定行为。导航等一次性操作由视图执行，重绑不重复触发。使用哨兵时，列表停在起点应能自然看到前插的新行，停在其他位置应保留阅读位置。不因前插自动滚动或打断用户操作。Paging 哨兵须在分页流中作为真实页眉行随首批内容展示，禁止用 `insertHeaderItem` 实现哨兵。禁止直接使用 `ConcatAdapter`，只允许经 Paging 的首尾加载状态便捷方法间接使用。 |
 | kotlin-coding-practices（现已并入 general-coding-practices） | 协程失败转换时显式重新抛出 CancellationException。结构化并发、不可变快照、密封状态变体及小型平台互操作边界仍适用。 |
 | general-coding-practices | 核对通用实践 skill 与文档 agent。README、DEVELOPMENT、AGENTS 权威分工、根因诊断、聚焦验证及隐私规则仍有效，无需为形式删除规则。 |
 

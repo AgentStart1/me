@@ -1,5 +1,5 @@
 ---
-name: android-recyclerview-best-practice
+name: android-recyclerview
 description: 实现、调试、审查或重构 Android RecyclerView 列表时使用，涵盖 adapter 更新、行状态、回收、分页、生命周期和性能。
 ---
 
