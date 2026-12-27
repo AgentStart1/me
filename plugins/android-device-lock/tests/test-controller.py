@@ -109,15 +109,33 @@ class ControllerTests(unittest.TestCase):
                 with self.assertRaisesRegex(module.LeaseError, "^stop$"):
                     controller.acquire()
 
-    def test_publication_failure_retains_token_when_remote_delete_fails(self):
+    def test_rollback_adb_error_preserves_publication_failure_or_cancellation(self):
+        for error in (module.LeaseError("publication failed", 2), module.Cancelled(signal.SIGINT)):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                controller = self.controller(directory)
+                with patch.object(controller, "connected"), patch.object(sys, "stderr", io.StringIO()) as output, \
+                        patch.object(controller, "shell", return_value=subprocess.CompletedProcess([], 0)), \
+                        patch.object(controller, "publish", side_effect=error), \
+                        patch.object(controller, "remove", side_effect=module.LeaseError("Failed to start ADB shell", 2)):
+                    with self.assertRaises(type(error)) as caught:
+                        controller.acquire()
+                    self.assertEqual(caught.exception.status, error.status)
+                    message = output.getvalue() if isinstance(error, module.Cancelled) else str(caught.exception)
+                    self.assertIn("Failed to roll back remote lease", message)
+                    self.assertIn("Failed to start ADB shell", message)
+                    if isinstance(error, module.LeaseError):
+                        self.assertIn("publication failed", message)
+                self.assertTrue(controller.token_file.read_text().strip())
+
+    def test_local_rollback_error_preserves_publication_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             controller = self.controller(directory)
             with patch.object(controller, "connected"), patch.object(controller, "shell", return_value=subprocess.CompletedProcess([], 0)), \
-                 patch.object(controller, "publish", side_effect=module.LeaseError("publication failed", 2)), \
-                 patch.object(controller, "remove", return_value=False):
-                with self.assertRaises(module.LeaseError):
+                    patch.object(controller, "publish", side_effect=module.LeaseError("publication failed", 2)), \
+                    patch.object(Path, "unlink", side_effect=PermissionError):
+                with self.assertRaisesRegex(module.LeaseError, "publication failed.*local owner token"):
                     controller.acquire()
-            self.assertTrue(controller.token_file.read_text().strip())
+            self.assertTrue(controller.token_file.exists())
 
     def test_success_follows_guard_cleanup(self):
         for operation, message in (("renew", "Renewed"), ("release", "Released")):

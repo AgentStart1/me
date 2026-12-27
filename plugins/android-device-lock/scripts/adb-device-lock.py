@@ -164,6 +164,20 @@ class Controller:
             if self.shell("mv " + shlex.quote(self.record_path + ".tmp") + " " + shlex.quote(self.record_path)).returncode:
                 raise LeaseError("Failed to publish lease metadata", 2)
 
+    def rollback_acquisition(self, created_token):
+        # Keep the recovery token unless remote cleanup is confirmed.
+        try:
+            removed = self.remove()
+        except LeaseError as error:
+            raise LeaseError(f"Failed to roll back remote lease. {error}", 2) from error
+        if not removed:
+            raise LeaseError("Failed to roll back remote lease. Inspect the lease directory before retrying", 2)
+        if created_token:
+            try:
+                self.token_file.unlink(missing_ok=True)
+            except OSError as error:
+                raise LeaseError("Remote lease rolled back. Failed to remove local owner token file", 2) from error
+
     def acquire(self):
         if self.token_file.exists():
             raise LeaseError("Owner token file already exists. Use a new path", 2)
@@ -197,8 +211,13 @@ class Controller:
                                           host=socket.gethostname(), pid=os.getpid(), adb_serial=self.args.serial,
                                           lock_path=self.path, owner_token=token))
                     except (OSError, LeaseError, Cancelled) as error:
-                        if self.remove() and created_token:
-                            self.token_file.unlink(missing_ok=True)
+                        try:
+                            self.rollback_acquisition(created_token)
+                        except LeaseError as cleanup:
+                            if isinstance(error, Cancelled):
+                                print(cleanup, file=sys.stderr)
+                            else:
+                                raise LeaseError(f"{error}. {cleanup}", 2) from error
                         if not created_token and isinstance(error, FileExistsError):
                             raise LeaseError("Owner token file already exists. Use a new path", 2) from error
                         raise

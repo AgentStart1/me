@@ -147,6 +147,19 @@ printf '%s %s' "$a_status" "$b_status" > "$FIXTURE/status"''')
         self.assertNotEqual(self.command('acquire', env={'FAIL_PUSH': '1'}, status=None).returncode, 0)
         self.assert_released()
 
+    def test_failed_publication_reports_remote_rollback_failure(self):
+        result = self.command('acquire', env={'FAIL_PUSH': '1', 'FAIL_REMOTE_RM': '1'}, status=2)
+        self.assertIn('Failed to upload lease metadata', result.stderr)
+        self.assertIn('Failed to roll back remote lease', result.stderr)
+        self.assertNotIn('Acquired Android device lock', result.stderr)
+        token = self.read('owner.token').strip()
+        self.assertTrue(token)
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertTrue(self.lease.is_dir())
+        self.assert_missing('device/test.lock.d/lock.json')
+        self.assert_missing('device/test.lock.d.guard')
+        self.assert_missing('device/sync.log')
+
     def test_existing_guard_is_preserved(self):
         (self.root / 'device/test.lock.d.guard').mkdir()
         result = self.command('acquire', status=1)
