@@ -13,12 +13,10 @@ codex plugin marketplace add https://github.com/storytellerF/me.codex.git
 从市场安装插件：
 
 ```bash
-codex plugin add android-emulator-profile@me
-codex plugin add android-device-lock@me
+codex plugin add test-environments@me
 codex plugin add general-coding-practices@me
 codex plugin add client-ui-best-practices@me
 codex plugin add report-sharing@me
-codex plugin add qemu-guests@me
 ```
 
 安装后开启新的 Codex 对话，以加载插件 skill 和 MCP 工具。
@@ -58,6 +56,10 @@ codex plugin marketplace remove me
 
 `kotlin-coding-practices` 已并入 `general-coding-practices`。安装或更新后者，通过客户端插件管理器移除旧 Kotlin 插件。将显式 `kotlin-project-rules` 引用改为 `code-design-rules`；Kotlin 指引保留在其平台参考中。
 
+## 测试环境迁移
+
+待进行中的测试结束并释放设备租约后，移除旧插件 `android-emulator-profile`、`android-device-lock` 和 `qemu-guests`，安装 `test-environments`。三个 skill 和各自的 MCP 服务保留原名。直接调用脚本时，将原插件根目录改为新插件下的同名子目录。
+
 ## 从 Android 设备锁的 `run` 迁移
 
-`android-device-lock` 从 0.6.0 起移除 `run`。将原来的 `run … -- 测试命令` 改为先 `acquire`，成功后自行执行测试并按需 `renew`，确认设备工作停止后 `release`。`acquire` 和 `renew` 的租期最短为 60 秒，默认 1800 秒。为 `acquire` 指定尚不存在的私有 `--token-file` 路径，续租和释放时沿用该路径。三个命令默认在清理 guard 后执行设备端全局 `sync`。仅在接受持久化风险时显式传入 `--no-sync`。参见[租约生命周期和清理示例](plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)。
+`android-device-lock` 从 0.6.0 起移除 `run`。将原来的 `run … -- 测试命令` 改为先 `acquire`，成功后自行执行测试并按需 `renew`，确认设备工作停止后 `release`。`acquire` 和 `renew` 的租期最短为 60 秒，默认 1800 秒。为 `acquire` 指定尚不存在的私有 `--token-file` 路径，续租和释放时沿用该路径。三个命令默认在清理 guard 后执行设备端全局 `sync`。仅在接受持久化风险时显式传入 `--no-sync`。参见[租约生命周期和清理示例](plugins/test-environments/skills/android-device-lock/references/lock-lifecycle.md)。

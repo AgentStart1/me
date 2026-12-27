@@ -40,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
   if self.path.startswith('/host-'):
    mode=self.path.removeprefix('/host-')
    data=HOST.replace('MODE',mode).replace('SNAPSHOT',json.dumps(SNAPSHOTS[mode])).replace('PNG_DATA',PNG).encode()
-  elif self.path[1:] in PLUGINS:data=(ROOT/'plugins'/PLUGINS[self.path[1:]]/'templates/status-panel.html').read_bytes()
+  elif self.path[1:] in PLUGINS:data=(ROOT/'plugins/test-environments'/PLUGINS[self.path[1:]]/'templates/status-panel.html').read_bytes()
   else:self.send_error(404);return
   self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8');self.end_headers();self.wfile.write(data)
  def log_message(self,*args):pass

@@ -32,7 +32,7 @@ python scripts/validate-plugin-packages.py --client claude "$package_output/me.c
 | --- | --- |
 | 报告生成、差异站点、快照及分享控制器 | [报告分享开发](docs/report-sharing.md) |
 | CI、Shell、跨平台测试夹具和设备控制器 | [验证与持续集成](docs/testing.md) |
-| QEMU 测试环境、端口池、VM 生命周期及原生验收 | [QEMU 开发指南](plugins/qemu-guests/DEVELOPMENT.md) |
+| QEMU 测试环境、端口池、VM 生命周期及原生验收 | [QEMU 开发指南](plugins/test-environments/qemu-guests/DEVELOPMENT.md) |
 | 文档与 AI 工作规则 | [项目文档与规则](plugins/general-coding-practices/skills/project-docs-and-rules/SKILL.md) · [仓库维护规则](AGENTS.md) |
 | 跨语言代码设计与 Kotlin 参考 | [代码设计指引](plugins/general-coding-practices/skills/code-design-rules/SKILL.md) |
 
@@ -42,7 +42,7 @@ python scripts/validate-plugin-packages.py --client claude "$package_output/me.c
 
 ## 虚拟机生命周期与状态控制器
 
-阶段转换、进程归属与验收命令见 [QEMU 状态控制器](plugins/qemu-guests/DEVELOPMENT.md#虚拟机生命周期与状态控制器)。
+阶段转换、进程归属与验收命令见 [QEMU 状态控制器](plugins/test-environments/qemu-guests/DEVELOPMENT.md#虚拟机生命周期与状态控制器)。
 
 ## 可移植源码与客户端生成
 

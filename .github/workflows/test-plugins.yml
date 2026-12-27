@@ -88,33 +88,33 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: scripts/android-status/package-lock.json
+          cache-dependency-path: plugins/test-environments/android-status/package-lock.json
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
           cache-suffix: ${{ github.job }}
           cache-dependency-glob: |
             tests/android-status/test-*.py
-            plugins/qemu-guests/tests/test-*.py
+            plugins/test-environments/qemu-guests/tests/test-*.py
       - name: Cache Playwright Chromium
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-1.62.0
-      - run: npm ci --prefix scripts/android-status
-      - run: npm run build --prefix scripts/android-status
+      - run: npm ci --prefix plugins/test-environments/android-status
+      - run: npm run build --prefix plugins/test-environments/android-status
       - name: Check generated assets
-        run: git diff --exit-code -- plugins/android-emulator-profile/templates plugins/android-emulator-profile/scripts/android_probe.py plugins/android-device-lock/templates plugins/android-device-lock/scripts/android_probe.py
-      - run: npm test --prefix scripts/android-status
+        run: git diff --exit-code -- plugins/test-environments/android-emulator-profile/templates plugins/test-environments/android-emulator-profile/scripts/android_probe.py plugins/test-environments/android-device-lock/templates plugins/test-environments/android-device-lock/scripts/android_probe.py
+      - run: npm test --prefix plugins/test-environments/android-status
       - run: uv run --script tests/android-status/test-status.py
       - run: uv run --with playwright==1.62.0 playwright install --with-deps chromium
       - run: uv run --script tests/android-status/test-panels.py
-      - run: python plugins/android-emulator-profile/tests/test-start-avd-docker.py
-      - run: python plugins/android-emulator-profile/tests/test-install-sdk.py
-      - run: python3 plugins/android-emulator-profile/tests/test-profile-controller.py
-      - run: python3 plugins/android-emulator-profile/tests/test-command-tree.py
-      - run: python plugins/android-device-lock/tests/test-device-lock.py
-      - run: python3 plugins/android-device-lock/tests/test-controller.py
+      - run: python plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py
+      - run: python plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py
+      - run: python3 plugins/test-environments/android-emulator-profile/tests/test-profile-controller.py
+      - run: python3 plugins/test-environments/android-emulator-profile/tests/test-command-tree.py
+      - run: python plugins/test-environments/android-device-lock/tests/test-device-lock.py
+      - run: python3 plugins/test-environments/android-device-lock/tests/test-controller.py
 
   qemu-status:
     needs: coverage
@@ -126,59 +126,59 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: plugins/qemu-guests/ui/package-lock.json
+          cache-dependency-path: plugins/test-environments/qemu-guests/ui/package-lock.json
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
           cache-suffix: ${{ github.job }}
           cache-dependency-glob: |
             tests/android-status/test-*.py
-            plugins/qemu-guests/tests/test-*.py
+            plugins/test-environments/qemu-guests/tests/test-*.py
       - name: Cache Playwright Chromium
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-1.62.0
-      - run: npm ci --prefix plugins/qemu-guests/ui
-      - run: npm run build --prefix plugins/qemu-guests/ui
-      - run: git diff --exit-code -- plugins/qemu-guests/templates/status-panel.html
-      - run: npm test --prefix plugins/qemu-guests/ui
-      - run: uv run --script plugins/qemu-guests/tests/test-status.py
+      - run: npm ci --prefix plugins/test-environments/qemu-guests/ui
+      - run: npm run build --prefix plugins/test-environments/qemu-guests/ui
+      - run: git diff --exit-code -- plugins/test-environments/qemu-guests/templates/status-panel.html
+      - run: npm test --prefix plugins/test-environments/qemu-guests/ui
+      - run: uv run --script plugins/test-environments/qemu-guests/tests/test-status.py
       - run: uv run --with playwright==1.62.0 playwright install --with-deps chromium
-      - run: uv run --script plugins/qemu-guests/tests/test-status-panel.py
+      - run: uv run --script plugins/test-environments/qemu-guests/tests/test-status-panel.py
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils
       - name: Verify upstream gvproxy lifecycle
         run: |
-          source plugins/qemu-guests/scripts/vm-utils.sh
+          source plugins/test-environments/qemu-guests/scripts/vm-utils.sh
           install_gvproxy
           GVPROXY_BINARY="$(gvproxy_binary)"
           export GVPROXY_BINARY
-          python3 plugins/qemu-guests/tests/test-gvproxy-lifecycle.py
-          python3 plugins/qemu-guests/tests/test-vm-lifecycle.py
-      - run: python plugins/qemu-guests/tests/test-port-ranges.py
-      - run: python -m pip install -r plugins/qemu-guests/scripts/requirements-guests.txt
-      - run: python3 plugins/qemu-guests/tests/test-work-guests.py
+          python3 plugins/test-environments/qemu-guests/tests/test-gvproxy-lifecycle.py
+          python3 plugins/test-environments/qemu-guests/tests/test-vm-lifecycle.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-port-ranges.py
+      - run: python -m pip install -r plugins/test-environments/qemu-guests/scripts/requirements-guests.txt
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-work-guests.py
       - name: Verify independent launch and on-demand control on two empty disks
         env:
           QEMU_TEST_ACCEL: tcg
-        run: python3 plugins/qemu-guests/tests/test-work-guests.py -k independent_native
-      - run: python3 plugins/qemu-guests/tests/test-guest-reuse.py
-      - run: python3 plugins/qemu-guests/tests/test-guest-recovery.py
-      - run: python3 plugins/qemu-guests/tests/test-guest-machine.py
-      - run: python3 plugins/qemu-guests/tests/test-guest-layers.py
-      - run: python3 plugins/qemu-guests/tests/test-native-test.py
-      - run: python3 plugins/qemu-guests/tests/test-whpx-runtime.py
-      - run: python3 plugins/qemu-guests/tests/test-virgl-runtime.py
-      - run: python3 plugins/qemu-guests/tests/test-guest-panel.py
-      - run: python3 plugins/qemu-guests/tests/test-gvproxy-control.py
-      - run: python3 plugins/qemu-guests/tests/test-vm-state.py
-      - run: python3 plugins/qemu-guests/tests/test-vm-transitions.py
-      - run: python3 plugins/qemu-guests/tests/test-vm-shell-handoff.py
-      - run: python plugins/qemu-guests/tests/test-vm-utils.py
-      - run: bash plugins/qemu-guests/tests/test-linux-testcontainers.sh
-      - run: python plugins/qemu-guests/tests/test-apk-mirror-selection.py
-      - run: python plugins/qemu-guests/tests/test-sync-workspace.py
-      - run: python plugins/qemu-guests/tests/test-build-docker-proxy.py
+        run: python3 plugins/test-environments/qemu-guests/tests/test-work-guests.py -k independent_native
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-guest-reuse.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-guest-recovery.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-guest-machine.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-guest-layers.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-native-test.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-whpx-runtime.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-virgl-runtime.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-guest-panel.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-gvproxy-control.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-vm-state.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-vm-transitions.py
+      - run: python3 plugins/test-environments/qemu-guests/tests/test-vm-shell-handoff.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-vm-utils.py
+      - run: bash plugins/test-environments/qemu-guests/tests/test-linux-testcontainers.sh
+      - run: python plugins/test-environments/qemu-guests/tests/test-apk-mirror-selection.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-sync-workspace.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-build-docker-proxy.py
 
   test-environments:
     needs: coverage
@@ -197,22 +197,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: python -m pip install -r plugins/qemu-guests/scripts/requirements-guests.txt
-      - run: python plugins/qemu-guests/tests/test-test-environment.py
-      - run: python plugins/qemu-guests/tests/test-test-environment-ownership.py
-      - run: python plugins/qemu-guests/tests/test-linux-transport.py
-      - run: python plugins/qemu-guests/tests/test-desktop-provisioning.py
-      - run: python plugins/qemu-guests/tests/test-project-setup-hooks.py
-      - run: python plugins/qemu-guests/tests/test-environment-owner.py
-      - run: python plugins/qemu-guests/tests/test-initialization-snapshot.py
-      - run: python plugins/qemu-guests/tests/test-transport-cleanup.py
-      - run: python plugins/qemu-guests/tests/test-environment-cli.py
-      - run: python plugins/qemu-guests/tests/test-cancellation.py
-      - run: python plugins/qemu-guests/tests/test-worker-protocol.py
-      - run: python plugins/qemu-guests/tests/test-macos-desktop.py
-      - run: python plugins/qemu-guests/tests/test-reims-runtime.py
-      - run: python plugins/qemu-guests/tests/test-viogpu-bundle.py
-      - run: node --test plugins/qemu-guests/tests/test-appium-run.cjs plugins/qemu-guests/tests/test-macos-autologin.cjs plugins/qemu-guests/tests/test-prepare-runtime.cjs
+      - run: python -m pip install -r plugins/test-environments/qemu-guests/scripts/requirements-guests.txt
+      - run: python plugins/test-environments/qemu-guests/tests/test-test-environment.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-test-environment-ownership.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-linux-transport.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-desktop-provisioning.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-project-setup-hooks.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-environment-owner.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-initialization-snapshot.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-transport-cleanup.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-environment-cli.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-cancellation.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-worker-protocol.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-macos-desktop.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-reims-runtime.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-viogpu-bundle.py
+      - run: node --test plugins/test-environments/qemu-guests/tests/test-appium-run.cjs plugins/test-environments/qemu-guests/tests/test-macos-autologin.cjs plugins/test-environments/qemu-guests/tests/test-prepare-runtime.cjs
 
   windows-msys2-path:
     needs: coverage
@@ -225,7 +225,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Verify native emulator profile controller
-        run: python plugins/android-emulator-profile/tests/test-profile-controller.py
+        run: python plugins/test-environments/android-emulator-profile/tests/test-profile-controller.py
       - uses: msys2/setup-msys2@v2
         with:
           location: C:\
@@ -238,7 +238,7 @@ jobs:
           test "$(cygpath -m /usr/bin/bash.exe)" = 'C:/Program Files/Git/usr/bin/bash.exe'
           test -x /c/msys64/usr/bin/bash.exe
           test -x /c/msys64/usr/bin/xorriso.exe
-          bash plugins/qemu-guests/tests/test-msys2-path.sh
+          bash plugins/test-environments/qemu-guests/tests/test-msys2-path.sh
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -247,7 +247,7 @@ jobs:
         env:
           BASH_TEST_BINARY: C:\Program Files\Git\bin\bash.exe
           PYTHONDONTWRITEBYTECODE: '1'
-        run: python plugins/qemu-guests/tests/test-vm-shell-handoff.py
+        run: python plugins/test-environments/qemu-guests/tests/test-vm-shell-handoff.py
 
   windows-runtime:
     needs: coverage
@@ -261,18 +261,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python plugins/android-emulator-profile/tests/test-command-tree.py
-      - run: python plugins/qemu-guests/tests/test-vm-state.py
-      - run: python -m pip install -r plugins/qemu-guests/scripts/requirements-guests.txt
-      - run: python plugins/qemu-guests/tests/test-work-guests.py
-      - run: python plugins/qemu-guests/tests/test-guest-reuse.py
-      - run: python plugins/qemu-guests/tests/test-guest-recovery.py
-      - run: python plugins/qemu-guests/tests/test-guest-machine.py
-      - run: python plugins/qemu-guests/tests/test-guest-layers.py
-      - run: python plugins/qemu-guests/tests/test-native-test.py
-      - run: python plugins/qemu-guests/tests/test-whpx-runtime.py
-      - run: python plugins/qemu-guests/tests/test-virgl-runtime.py
-      - run: python plugins/qemu-guests/tests/test-guest-panel.py
+      - run: python plugins/test-environments/android-emulator-profile/tests/test-command-tree.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-vm-state.py
+      - run: python -m pip install -r plugins/test-environments/qemu-guests/scripts/requirements-guests.txt
+      - run: python plugins/test-environments/qemu-guests/tests/test-work-guests.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-guest-reuse.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-guest-recovery.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-guest-machine.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-guest-layers.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-native-test.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-whpx-runtime.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-virgl-runtime.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-guest-panel.py
       - run: python tests/test-report-python.py
       - run: python tests/test-report-snapshots.py
       - run: python tests/test-report-launchers.py
@@ -289,14 +289,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python plugins/android-emulator-profile/tests/test-install-sdk.py
-      - run: python plugins/android-emulator-profile/tests/test-start-avd-docker.py
-      - run: python plugins/android-device-lock/tests/test-device-lock.py
-      - run: python plugins/qemu-guests/tests/test-apk-mirror-selection.py
-      - run: python plugins/qemu-guests/tests/test-port-ranges.py
-      - run: python plugins/qemu-guests/tests/test-sync-workspace.py
-      - run: python plugins/qemu-guests/tests/test-build-docker-proxy.py
-      - run: python plugins/qemu-guests/tests/test-vm-utils.py
+      - run: python plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py
+      - run: python plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py
+      - run: python plugins/test-environments/android-device-lock/tests/test-device-lock.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-apk-mirror-selection.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-port-ranges.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-sync-workspace.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-build-docker-proxy.py
+      - run: python plugins/test-environments/qemu-guests/tests/test-vm-utils.py
 
   windows-device-lock:
     needs: coverage
@@ -308,7 +308,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python plugins/android-device-lock/tests/test-controller.py
+      - run: python plugins/test-environments/android-device-lock/tests/test-controller.py
 
   docker-proxy:
     needs: coverage
@@ -317,14 +317,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: plugins/qemu-guests/scripts/docker-proxy
+        working-directory: plugins/test-environments/qemu-guests/scripts/docker-proxy
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: plugins/qemu-guests/scripts/docker-proxy/go.mod
+          go-version-file: plugins/test-environments/qemu-guests/scripts/docker-proxy/go.mod
           cache: true
-          cache-dependency-path: plugins/qemu-guests/scripts/docker-proxy/go.sum
+          cache-dependency-path: plugins/test-environments/qemu-guests/scripts/docker-proxy/go.sum
       - run: go test -race ./...
 
   linux-container:
@@ -338,8 +338,8 @@ jobs:
       - name: Build non-root QEMU runtime
         uses: docker/build-push-action@v6
         with:
-          context: plugins/qemu-guests
-          file: plugins/qemu-guests/container/Dockerfile
+          context: plugins/test-environments/qemu-guests
+          file: plugins/test-environments/qemu-guests/container/Dockerfile
           tags: qemu-runtime-test
           load: true
           cache-from: type=gha,scope=qemu-runtime
@@ -347,4 +347,4 @@ jobs:
       - name: Verify TCG without privileges, KVM, or a host Docker socket
         run: |
           docker run --rm --init -i --network none --cap-drop=ALL --security-opt=no-new-privileges \
-            qemu-runtime-test bash -s < plugins/qemu-guests/tests/test-container-runtime.sh
+            qemu-runtime-test bash -s < plugins/test-environments/qemu-guests/tests/test-container-runtime.sh

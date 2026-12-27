@@ -49,7 +49,7 @@ for directory in [*ROOT.glob('plugins/**/tests'), ROOT / 'tests/android-status']
     for test in directory.glob('test-*'):
         if test.suffix in {'.sh', '.py'}:
             assert test.relative_to(ROOT).as_posix() in runs, f'CI does not run {test}'
-for package in [ROOT / 'scripts/android-status', *ROOT.glob('plugins/*/ui')]:
+for package in [ROOT / 'plugins/test-environments/android-status', *ROOT.glob('plugins/**/ui')]:
     if (package / 'package.json').exists():
         relative = package.relative_to(ROOT).as_posix()
         assert f'npm test --prefix {relative}' in runs, f'CI does not test {relative}'
@@ -69,5 +69,5 @@ for test in ('android-device-lock/tests/test-device-lock.py',
              'qemu-guests/tests/test-sync-workspace.py',
              'qemu-guests/tests/test-build-docker-proxy.py',
              'qemu-guests/tests/test-vm-utils.py'):
-    assert 'plugins/' + test in windows_shell, f'Windows CI does not run {test}'
+    assert 'plugins/test-environments/' + test in windows_shell, f'Windows CI does not run {test}'
 print('All plugin runtime suites are included in plugin test CI.')

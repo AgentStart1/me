@@ -58,14 +58,23 @@ class PackageTests(unittest.TestCase):
                 output = self.root / ('me.' + client)
                 build(client, output)
                 validation.validate(client, output)
-                for name in ('qemu-guests', 'android-emulator-profile', 'android-device-lock'):
-                    plugin = output / 'plugins' / name
-                    manifest = json.loads((plugin / f'.{client}-plugin/plugin.json').read_text(encoding="utf-8"))
-                    self.assertEqual(manifest['mcpServers'], './.mcp.json')
-                    for resource in ('.mcp.json', 'templates/status-panel.html', 'scripts/status-server.py'):
+                plugin = output / 'plugins/test-environments'
+                manifest = json.loads((plugin / f'.{client}-plugin/plugin.json').read_text(encoding='utf-8'))
+                self.assertEqual(manifest['mcpServers'], './.mcp.json')
+                servers = json.loads((plugin / '.mcp.json').read_text(encoding='utf-8'))['mcpServers']
+                components = {
+                    'qemu-docker-status': 'qemu-guests',
+                    'android-emulator-profile-status': 'android-emulator-profile',
+                    'android-device-lock-status': 'android-device-lock',
+                }
+                self.assertEqual(servers.keys(), components.keys())
+                for key, component in components.items():
+                    entry = f'{component}/scripts/status-server.py'
+                    self.assertEqual(servers[key], {'command': 'uv', 'args': ['run', '--script', entry], 'cwd': '.'})
+                    for resource in (entry, f'{component}/templates/status-panel.html', f'skills/{component}/SKILL.md'):
                         self.assertTrue((plugin / resource).is_file(), str(plugin / resource))
-                self.assertTrue((output / 'plugins/qemu-guests/container/Dockerfile').is_file())
-                self.assertTrue((output / 'plugins/qemu-guests/skills/qemu-guests/references/configuration-and-recovery.md').is_file())
+                self.assertTrue((output / 'plugins/test-environments/qemu-guests/container/Dockerfile').is_file())
+                self.assertTrue((output / 'plugins/test-environments/skills/qemu-guests/references/configuration-and-recovery.md').is_file())
 
     def test_report_generators_run_from_standalone_installs(self):
         for client in ('claude', 'codex'):
@@ -127,7 +136,7 @@ class PackageTests(unittest.TestCase):
         output = self.root / 'me.claude'
         output.mkdir()
         (output / 'README.md').write_text('preserve before validation', encoding="utf-8")
-        manifest_path = fixture / 'plugins/android-device-lock/plugin.json'
+        manifest_path = fixture / 'plugins/test-environments/plugin.json'
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest['extensions']['com.anthropic.claude']['skillFrontmatter']['android-device-lock']['agent'] = 'missing-agent'
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -138,9 +147,9 @@ class PackageTests(unittest.TestCase):
 
     def test_development_artifacts_are_excluded_from_bundled_resources(self):
         fixture = self.source_fixture()
-        for relative in ('ui/node_modules/dependency/index.js', 'scripts/__pycache__/status.pyc',
+        for relative in ('qemu-guests/ui/node_modules/dependency/index.js', 'qemu-guests/scripts/__pycache__/status.pyc',
                          'skills/qemu-guests/node_modules/dependency/index.js'):
-            artifact = fixture / 'plugins/qemu-guests' / relative
+            artifact = fixture / 'plugins/test-environments' / relative
             artifact.parent.mkdir(parents=True, exist_ok=True)
             artifact.write_text('development artifact', encoding="utf-8")
         with patch.object(validation.builder, 'ROOT', fixture):
@@ -150,7 +159,7 @@ class PackageTests(unittest.TestCase):
                     build(client, output)
                     self.assertEqual(list(output.rglob('node_modules')), [])
                     self.assertEqual(list(output.rglob('__pycache__')), [])
-                    self.assertTrue((output / 'plugins/qemu-guests/templates/status-panel.html').is_file())
+                    self.assertTrue((output / 'plugins/test-environments/qemu-guests/templates/status-panel.html').is_file())
 
 
 if __name__ == '__main__':
