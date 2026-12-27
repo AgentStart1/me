@@ -1,15 +1,19 @@
 ---
 name: android-device-lock
-description: 在共享 Android 真机或模拟器上准备测试会话、安装或运行应用、执行测试、修改设备状态，或检查设备占用与租约归属时使用。仅运行宿主机 JVM 测试、查看模拟器清单或预览屏幕时不触发。
+description: 在共享 Android 真机或模拟器上准备测试会话、安装或运行应用、执行测试、修改设备状态，检查设备占用与租约归属，或更新 Android 设备锁工具时使用。仅运行宿主机 JVM 测试、查看模拟器清单或预览屏幕时不触发。
 ---
 
 # Android 设备锁
 
 ## 独立于项目执行
 
-从本文件 `<plugin-root>/skills/android-device-lock/SKILL.md` 定位已安装插件内的 `android-device-lock/` 目录，用绝对路径调用[随包工具](references/lock-lifecycle.md#工具与运行环境)。工具缺失时报告插件资源不可用，不自行替代。
+从本文件 `<plugin-root>/skills/android-device-lock/SKILL.md` 定位已安装插件内的 `android-device-lock/` 目录，用绝对路径调用[工具入口](references/lock-lifecycle.md#工具与运行环境)。
 
 从目标项目原工作目录执行现有测试，保留项目的 adb、Gradle、Android 插件和测试框架依赖。令牌和临时编排放在项目外的系统临时目录。未经明确授权，不在项目中复制或实现锁工具，也不为加锁修改依赖、构建、CI、测试入口或项目文档。
+
+## 获取和更新工具
+
+将 `DEVICE_LOCK_PLUGIN_ROOT` 设为插件内 `android-device-lock/` 目录的绝对路径。入口需要 Node.js 22.18+，首次使用时下载并校验上游 Rust 工具，之后复用本机缓存。用户要求更新时，在租约和设备工作结束后按[更新与验证](references/lock-lifecycle.md#更新与验证)选择版本。仅更新工具时无需操作设备或安装 SDK。
 
 ## 判断是否需要租约
 
@@ -31,4 +35,4 @@ description: 在共享 Android 真机或模拟器上准备测试会话、安装�
 
 ## 只读租约状态
 
-调用 `android_device_lock_status` 或从全局侧栏打开 **Device Leases**。MCP Apps 不可用时，用 Python 3 运行`android-device-lock/scripts/lock_status.py`，概述 JSON 快照。[面板和快照](references/device-leases.md)仅供观察，不能据此确认归属、接管或释放租约。
+调用 `android_device_lock_status` 或从全局侧栏打开 **Device Leases**。MCP Apps 不可用时，运行 `node "$DEVICE_LOCK_PLUGIN_ROOT/../android-tools.mjs" android-device-lock status`，概述 JSON 快照。[面板和快照](references/device-leases.md)仅供观察，不能据此确认归属、接管或释放租约。

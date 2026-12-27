@@ -69,8 +69,14 @@ class PackageTests(unittest.TestCase):
                 }
                 self.assertEqual(servers.keys(), components.keys())
                 for key, component in components.items():
-                    entry = f'{component}/scripts/status-server.py'
-                    self.assertEqual(servers[key], {'command': 'uv', 'args': ['run', '--script', entry], 'cwd': '.'})
+                    if component.startswith('android-'):
+                        entry = 'android-tools.mjs'
+                        self.assertEqual(servers[key], {'command': 'node', 'args': [entry, component, 'serve'], 'cwd': '.'})
+                        self.assertFalse(list((plugin / component).rglob('*.py')))
+                        self.assertFalse(list((plugin / component).rglob('*.exe')))
+                    else:
+                        entry = f'{component}/scripts/status-server.py'
+                        self.assertEqual(servers[key], {'command': 'uv', 'args': ['run', '--script', entry], 'cwd': '.'})
                     for resource in (entry, f'{component}/templates/status-panel.html', f'skills/{component}/SKILL.md'):
                         self.assertTrue((plugin / resource).is_file(), str(plugin / resource))
                 self.assertTrue((output / 'plugins/test-environments/qemu-guests/container/Dockerfile').is_file())

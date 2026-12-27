@@ -1,6 +1,6 @@
 ---
 name: android-emulator-profile
-description: 准备、配置或启动 Android 模拟器，安装模拟器所需的 SDK 和系统镜像，查看模拟器状态与屏幕预览，或配置虚拟机访问宿主模拟器时使用。
+description: 准备、配置或启动 Android 模拟器，安装模拟器所需的 SDK 和系统镜像，查看模拟器状态与屏幕预览，配置虚拟机访问宿主模拟器，或更新 Android 模拟器配置工具时使用。
 ---
 
 # Android 模拟器配置
@@ -11,9 +11,13 @@ description: 准备、配置或启动 Android 模拟器，安装模拟器所需�
 
 在操作者环境中准备 SDK、AVD 并定位本 AI 插件的辅助工具。不能仅为准备模拟器，就将其安装路径、私有配置或启动命令写入项目构建、CI 或文档。项目可以声明标准 SDK、AVD 要求并使用普通 adb 和测试命令；Android Gradle 插件和必需测试库仍是正常依赖。明确要求集成 AI 插件时，只处理用户指定的范围。
 
+## 获取和更新工具
+
+将 `EMULATOR_PLUGIN_ROOT` 设为插件内 `android-emulator-profile/` 目录的绝对路径。入口需要 Node.js 22.18+，首次使用时下载并校验上游 Rust 工具，之后复用本机缓存。用户要求更新时，在当前启动会话结束后按[更新与验证](references/profile-controller.md#更新与验证)选择版本。仅更新工具时无需操作设备或安装 SDK。
+
 ## 只读状态与屏幕预览
 
-调用 `android_emulator_status`，从全局侧栏打开 **Android Emulators** 面板。它读取已配置 AVD、ADB 连接和启动就绪状态，不启动或重置设备。MCP Apps 不可用时，用 Python 3 运行插件内的 `android-emulator-profile/scripts/emulator_status.py`，概述 JSON 快照。
+调用 `android_emulator_status`，从全局侧栏打开 **Android Emulators** 面板。它读取已配置 AVD、ADB 连接和启动就绪状态，不启动或重置设备。MCP Apps 不可用时，运行 `node "$EMULATOR_PLUGIN_ROOT/../android-tools.mjs" android-emulator-profile status`，概述 JSON 快照。
 
 截屏由面板显式操作触发，使用仅供应用调用的 `android_emulator_screenshot` 工具。不要添加自动截屏轮询。缺少 ADB 连接表示不可用或未知，不能证明全部 AVD 已停止。其他清单目录通过 `ANDROID_AVD_HOME` 指定，明确的 ADB 可执行文件通过 `ANDROID_ADB_COMMAND` 指定；查找和连接判定见[状态面板说明](references/status-and-network.md#本地运行环境)。
 
@@ -35,14 +39,14 @@ description: 准备、配置或启动 Android 模拟器，安装模拟器所需�
 - 启动 guard 或原生锁有冲突、归属不明时不得启动。保留中断的 guard，不删除原生锁。按[启动保护与恢复](references/profile-controller.md#启动保护与恢复)核对占用，只停止自有模拟器进程。
 
 ```bash
-python "${EMULATOR_PLUGIN_ROOT:?}/scripts/start-avd.py" "${AVD_PROFILE:?}"
+"${EMULATOR_PLUGIN_ROOT:?}/scripts/start-avd.sh" "${AVD_PROFILE:?}"
 ```
 
-也可用 `scripts/start-avd.sh` 兼容入口。启动器会等待模拟器进程退出。保持启动会话运行，在另一会话核实就绪。
+启动器会等待模拟器进程退出。保持启动会话运行，在另一会话核实就绪。
 
 ### 按需安装与创建
 
-以下安装与创建命令按需分别执行，两者都会调用 `accept-sdk-licenses.sh`。创建入口会先检查并按需安装系统镜像，再按精确名称判断是否创建 AVD。
+以下安装与创建命令按需分别执行，两者都会接受 SDK 许可。创建入口会先检查并按需安装系统镜像，再按精确名称判断是否创建 AVD。
 
 ```bash
 ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}" "${EMULATOR_PLUGIN_ROOT:?}/scripts/install-sdk.sh"

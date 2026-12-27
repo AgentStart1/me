@@ -15,12 +15,12 @@
 
 ## 本地运行环境
 
-在支持 MCP Apps 和 OpenAI 全局侧栏的宿主应用中，`.mcp.json` 注册本地 stdio 服务。安装 [uv](https://docs.astral.sh/uv/) 并让 adb 在该服务的环境中可用。排查时从插件内的 `android-device-lock/` 目录按需选择一条命令。
+在支持 MCP Apps 和 OpenAI 全局侧栏的宿主应用中，`.mcp.json` 注册本地 stdio 服务。安装 Node.js 22.18+ 并让 adb 在该服务的环境中可用。排查时从插件内的 `android-device-lock/` 目录按需选择一条命令。
 
 ```bash
-uv run --script scripts/status-server.py
+node ../android-tools.mjs android-device-lock serve
 # 直接读取 JSON 快照
-python3 scripts/lock_status.py
+node ../android-tools.mjs android-device-lock status
 ```
 
 ADB 查找依次考虑 `ANDROID_ADB_COMMAND`、PATH、`ANDROID_HOME`、`ANDROID_SDK_ROOT` 和 `~/android-sdk`。ADB 常用服务环境变量仍然可用。查询可能启动本地 ADB 服务。所有设备读取都显式指定序列号。

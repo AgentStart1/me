@@ -4,7 +4,7 @@
 
 - 全部可移植插件和两个客户端发行包，包括纯提示词插件、skill frontmatter、agent 路由、资源完整性、重新生成、CLI 行为及生成 Codex skill 检查。
 - `diff-sharing`、`test-report-sharing` 在独立矩阵作业运行的 Shell 套件。
-- Android 状态 UI、后端、浏览器检查和模拟器启动回归。
+- Android 状态 UI、浏览器检查及上游工具下载、更新和启动回归。
 - QEMU 状态 UI、后端、浏览器检查和虚拟机 Shell 回归。
 - Windows Git Bash 配合独立 MSYS2、xorriso，检查备用 PATH 顺序和代理环境向子 Bash 传递。
 - Docker 代理 Go 竞态检测测试。
@@ -28,9 +28,6 @@ Shell 套件通过 `bash plugins/<plugin>/<component>/tests/test-*.sh` 逐文件
 
 | 已迁移套件（通过 `python` 运行） | 保留的约定 |
 | --- | --- |
-| `plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py` | 项目归档保留、不使用 sudo、复用更新工具、升级备份 |
-| `plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py` | 真实配置、创建和启动 Shell 桥接，精确 AVD 名称，拒绝锁冲突和未授权擦除，配置与 argv 传递，首次启动和调整大小幂等性，Unix 取消 |
-| `plugins/test-environments/android-device-lock/tests/test-device-lock.py` | 通过模拟 adb 执行真实 CLI 和远程模板：过期租约竞态、错误归属、续租、无效 JSON 或类型、发布失败、控制字符、超时诊断、guard 清理与恢复令牌 |
 | `plugins/test-environments/qemu-guests/tests/test-apk-mirror-selection.py` | 自动和手动选择、HTTPS 验证、回退及无效输入 |
 | `plugins/test-environments/qemu-guests/tests/test-port-ranges.py` | 平台、默认与显式边界，冲突，出站分离，渲染客户机监督器启动和恢复失败，seed 清理和信号清理 |
 | `plugins/test-environments/qemu-guests/tests/test-sync-workspace.py` | 真实归档过滤和暂存传输，拒绝不安全目标和缺失源 |
@@ -40,36 +37,29 @@ Shell 套件通过 `bash plugins/<plugin>/<component>/tests/test-*.sh` 逐文件
 | `tests/test-plugin-packages.py` | 独立报告的完整性、重新生成、不安全路径、无效路由和开发产物排除 |
 | `tests/test-report-launchers.py` | 六个独立插件及模式场景，保留各服务的启动、发布和取消生命周期；可选插件名过滤仍可用 |
 
-原生 `test-controller.py`、`test-profile-controller.py`、`test-vm-state.py`、`test-vm-transitions.py` 和 `test-vm-shell-handoff.py` 继续负责直接控制器及状态机测试。迁移套件测试真实 Shell 入口和远程模板，不再添加仅 mock 的算法副本。反向虚拟机端口范围断言由端口边界矩阵覆盖，不在工具套件重复。参数输入使用 `subTest`；独立操作使用独立测试方法。清理失败后用令牌恢复等有依赖流程保留在一起。
+原生 `test-vm-state.py`、`test-vm-transitions.py` 和 `test-vm-shell-handoff.py` 继续负责直接控制器及状态机测试。迁移套件测试真实 Shell 入口和远程模板，不再添加仅 mock 的算法副本。反向虚拟机端口范围断言由端口边界矩阵覆盖，不在工具套件重复。参数输入使用 `subTest`；独立操作使用独立测试方法。清理失败后用令牌恢复等有依赖流程保留在一起。
 
-Linux CI 保留这些运行时入口，Windows CI 也运行八个插件 Shell 边界套件。Git Bash 不能向原生 Windows Python 发送平滑信号，因此 AVD Unix 信号场景在 Windows 跳过，由已有原生配置套件验证 Ctrl+Break。`test-msys2-path.sh`、`test-linux-testcontainers.sh`、`test-container-runtime.sh`、报告插件小型 Shell 兼容检查及 Go、Node 测试保留各自平台和运行时约定。迁移 Shell 套件不需要真机、真实虚拟机或外部网络；启动器集成绑定私有回环端口并模拟 ngrok。
+Linux CI 保留这些运行时入口，Windows CI 也运行五个 QEMU Shell 边界套件。`test-msys2-path.sh`、`test-linux-testcontainers.sh`、`test-container-runtime.sh`、报告插件小型 Shell 兼容检查及 Go、Node 测试保留各自平台和运行时约定。迁移 Shell 套件不需要真机、真实虚拟机或外部网络；启动器集成绑定私有回环端口并模拟 ngrok。
 
-## 设备租约控制器
+## Android 工具与面板
 
-Linux 和 Windows CI 都运行以下测试，覆盖[租约生命周期](../plugins/test-environments/skills/android-device-lock/references/lock-lifecycle.md)，无需真实设备。
+[设备租约](https://github.com/storytellerF/android-device-lock)和[模拟器配置](https://github.com/storytellerF/android-emulator-profile)的 Rust CLI、ADB 读取、MCP 服务和对应测试由各上游维护。控制器变更在相关仓库执行 `cargo test --locked`。本仓库维护可移植提示词、配置示例、面板、产物下载和启动入口。不要向发行包复制二进制或构建缓存。
 
-- `python plugins/test-environments/android-device-lock/tests/test-controller.py` 检查参数、等待原因变化、取消回滚、令牌文件创建冲突、本地清理失败、同步后的到期检查和成功消息顺序。
-- `python plugins/test-environments/android-device-lock/tests/test-device-lock.py` 通过模拟 adb 验证 CLI、并发抢占、归属校验和故障恢复。检查三个命令的默认同步与 `--no-sync`，以及等待期间不触发同步。同时注入元数据上传和远端回滚失败，检查两项诊断和令牌保留情况。注入 guard 清理或同步失败，确认返回非零、保留恢复令牌且不提前报告成功。重复释放时验证可再次同步且保留无法核对的令牌文件。模拟测试不覆盖真实设备断电后的持久化。
-
-## 模拟器配置控制器
-
-`profile_controller.py` 负责字面配置解码、工具查找、参数映射和原子 INI 替换。配置保留在字典或 Shell 关联映射中，与继承进程环境分离。只向工具转发明确的 Android 路径和显示约定。`start-avd.py` 管理单 AVD guard 和模拟器进程。Shell 安装编排只使用内部 `profile`、`tool`、`args` 桥接模式，不使用 eval。AVD 路径解析和 INI 读写由原生启动控制器直接调用。Windows 原生等待有限，让 Ctrl+Break 能进入清理；只终止自有进程树。
-
-运行已有模拟 SDK、模拟器 Python Shell 边界套件及 `python plugins/test-environments/android-emulator-profile/tests/test-profile-controller.py`。原生测试覆盖空格和 Unicode 路径、CRLF、拒绝展开、参数、重复键、原生锁、竞争、失败和取消，以及忽略继承配置与擦除权限、拒绝批处理末尾反斜杠。Windows 和 Unix 均运行原生套件。Git Bash 冒烟的 Windows 信号覆盖交由该原生测试。
+- 在 Linux 和 Windows（Git Bash）使用 Node.js 22.18+ 运行 `node --test tests/android-status/test-tools.mjs`。覆盖平台映射、Release 和 main 产物来源、缓存、损坏或并发更新、命令参数与退出码。下载测试用本地数据模拟 GitHub，启动测试使用临时目录。
+- [状态面板](../plugins/test-environments/android-status/README.md)保留 Node 和浏览器测试。协议测试随上游工具运行，检查工具名、只读声明、面板资源、截屏可见性和脱敏。
+- 联调时在已安装的 `test-environments` 根目录运行 `node android-tools.mjs <组件> update`，再运行 `node android-tools.mjs <组件> --version`。组件名即上游仓库名。可用 `update --tag <标签>` 或 `update --main` 选择来源。首次发版前，两个上游都需要先完成 main 构建。检查下载的提交或标签、SHA-256 和 MCP 服务返回的 HTML 资源。
 
 ## 作用域命令管理
 
-作用域命令运行时权威源码在 `scripts/process-runtime/`。修改后运行 `python scripts/sync-process-runtime.py`；`--check` 验证模拟器、QEMU 和报告分享插件中的随包副本。CLI 主线程创建交接推迟取消，直到句柄已归属。Windows 使用带启动门的 worker，在用户代码运行前加入关闭即终止的 Job Object；停止等待活动进程数为零。Unix 在根进程退出后仍清理整个进程组；命令不得 daemonize 或将 worker 脱离。持久 QEMU 服务使用已有阶段、代次和身份管理者，不使用作用域退出即终止抽象。
+作用域命令运行时权威源码在 `scripts/process-runtime/`。修改后运行 `python scripts/sync-process-runtime.py`；`--check` 验证 QEMU 和报告分享插件中的随包副本。CLI 主线程创建交接推迟取消，直到句柄已归属。Windows 使用带启动门的 worker，在用户代码运行前加入关闭即终止的 Job Object；停止等待活动进程数为零。Unix 在根进程退出后仍清理整个进程组；命令不得 daemonize 或将 worker 脱离。持久 QEMU 服务使用已有阶段、代次和身份管理者，不使用作用域退出即终止抽象。
 
-`AvdSession` 管理配置串行化及命令作用域，清理失败保留 guard。QEMU 普通启动直接从 Shell 计划生成原生 argv，持久化带类型的原生启动证据，就绪前注册已验证进程。原生启动变体和结构化待定 PID 记录区分原生与旧 Shell PID，无需旁路标志文件。旧 Shell PID 保留转换路径；未知启动或身份失败仍阻止接管，并保留恢复信息。
+QEMU 普通启动直接从 Shell 计划生成原生 argv，持久化带类型的原生启动证据，就绪前注册已验证进程。原生启动变体和结构化待定 PID 记录区分原生与旧 Shell PID，无需旁路标志文件。旧 Shell PID 保留转换路径；未知启动或身份失败仍阻止接管，并保留恢复信息。
 
-进程树改动通过模拟器 `test-command-tree.py` 与 `test-profile-controller.py`、报告 [快照和启动器套件](report-sharing.md) 以及 QEMU [生命周期套件](../plugins/test-environments/qemu-guests/DEVELOPMENT.md#虚拟机生命周期与状态控制器) 验证。Windows Android 工具路径回归见下方的平台说明。
+进程树改动通过报告 [快照和启动器套件](report-sharing.md) 以及 QEMU [生命周期套件](../plugins/test-environments/qemu-guests/DEVELOPMENT.md#虚拟机生命周期与状态控制器) 验证。
 
 ## Windows 文本与路径
 
-Windows Android 工具环境在应用配置覆盖后，规范化三个 Android 目录变量。原生回归将含空格和 Unicode 的 Git Bash 路径直接传给 Python 子进程，覆盖继承值、配置覆盖、原生路径及空值。
-
-Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和生成 UTF-8 报告产物必须显式指定编码；不依赖宿主 locale，也不靠启用 UTF-8 模式掩盖缺失边界。原生路径回归在转换真实 Unicode 路径时模拟 CP1252。
+Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和生成 UTF-8 报告产物必须显式指定编码；不依赖宿主 locale，也不靠启用 UTF-8 模式掩盖缺失边界。Android 目录转换由模拟器上游的原生测试覆盖。
 
 测试环境协议 CI 矩阵在 Linux、Windows 运行安装、不可变快照、传输清理、取消和 worker 归属回归。夹具使用模拟进程，不启动已有虚拟机；Node 测试还验证客户机 Appium 启动器和 macOS 自动登录工具。
 
@@ -81,7 +71,7 @@ Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和
 | --- | --- |
 | qemu-guests | 两平台默认均为 128 端口（20000–20127）。显式更大端口池仍受支持，无数量上限。批量注册、实际 bind 和 nofile 失败、Docker 缓存预设、不重叠出站端口和生命周期租约仍然必要。授权措辞遵循已有请求。 |
 | android-emulator-profile | 移除全局 AVD 锁删除、无条件 ADB 关闭和强制 DISPLAY 回退。单 AVD 启动 guard 保护配置；原生锁需检查。已有或自定义 userdata 调整需要明确擦除许可；新 AVD 在首次数据创建前设置大小。配置不再使用 eval。AVD 名称精确匹配，arm64 作为架构别名。SDK 下载使用临时存储、保留替换工具并遵循已有归属。 |
-| android-device-lock | 单靠原子 mkdir 无法串行化过期接管或令牌读取与删除竞态。设备 guard 现覆盖全部修改和原子元数据发布。随包 JSON 模板通过共享元数据工具渲染明确 JSON 编码的占位值。严格 JSON、类型检查拒绝损坏、不完整、重复键或非有限记录；引号和控制字符经 Python 3 完整往返。未知元数据和中断 guard 保留，超时报告最后一次失败原因，不输出令牌。所有参与者使用相同版本的工具。 |
+| android-device-lock | 单靠原子 mkdir 无法串行化过期接管或令牌读取与删除竞态。设备 guard 现覆盖全部修改和原子元数据发布。Rust 控制器直接序列化租约记录。严格 JSON、类型检查拒绝损坏、不完整、重复键或非有限记录；引号和控制字符经 JSON 完整往返。未知元数据和中断 guard 保留，超时报告最后一次失败原因，不输出令牌。所有参与者使用相同版本的工具。 |
 | diff-sharing | ngrok 缺失或认证失败时，文档所述本地回退现可执行。验证 Python 3 别名，显式绑定回环，支持仅本地预览，取消只清理自有子进程。修正 agent 错误的站点生成器文件名。 |
 | test-report-sharing | 同样修正服务、认证和生命周期；文档中的目录别名现可用。XML 复制创建目标、保留不同路径的同名文件，只统计成功复制。先处理父 HTML 根目录，避免重复复制；输出不能递归收集自身。站点链接嵌套 XML。 |
 | client-ui-best-practices（状态与生命周期） | Kotlin、Swift 示例保留取消并拒绝被取代的完成结果。串行执行器、actor 不会让跨挂起点的整个请求串行化，React 有相同异步顺序要求。明确可移植与客户端路由措辞。 |
@@ -95,9 +85,7 @@ Windows CI 也验证默认 ANSI 的 Python 文本 I/O。Git Bash 路径转换和
 
 ```bash
 python plugins/test-environments/qemu-guests/tests/test-port-ranges.py
-python plugins/test-environments/android-device-lock/tests/test-device-lock.py
-python plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py
-python plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py
+node --test tests/android-status/test-tools.mjs
 bash plugins/report-sharing/test-report-sharing/tests/test-collect-test-results.sh
 python3 tests/test-report-launchers.py
 python3 tests/test-validation-workflow.py

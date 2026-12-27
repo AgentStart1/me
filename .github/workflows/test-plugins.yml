@@ -104,17 +104,11 @@ jobs:
       - run: npm ci --prefix plugins/test-environments/android-status
       - run: npm run build --prefix plugins/test-environments/android-status
       - name: Check generated assets
-        run: git diff --exit-code -- plugins/test-environments/android-emulator-profile/templates plugins/test-environments/android-emulator-profile/scripts/android_probe.py plugins/test-environments/android-device-lock/templates plugins/test-environments/android-device-lock/scripts/android_probe.py
+        run: git diff --exit-code -- plugins/test-environments/android-emulator-profile/templates plugins/test-environments/android-device-lock/templates
       - run: npm test --prefix plugins/test-environments/android-status
-      - run: uv run --script tests/android-status/test-status.py
+      - run: node --test tests/android-status/test-tools.mjs
       - run: uv run --with playwright==1.62.0 playwright install --with-deps chromium
       - run: uv run --script tests/android-status/test-panels.py
-      - run: python plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py
-      - run: python plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py
-      - run: python3 plugins/test-environments/android-emulator-profile/tests/test-profile-controller.py
-      - run: python3 plugins/test-environments/android-emulator-profile/tests/test-command-tree.py
-      - run: python plugins/test-environments/android-device-lock/tests/test-device-lock.py
-      - run: python3 plugins/test-environments/android-device-lock/tests/test-controller.py
 
   qemu-status:
     needs: coverage
@@ -224,8 +218,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Verify native emulator profile controller
-        run: python plugins/test-environments/android-emulator-profile/tests/test-profile-controller.py
       - uses: msys2/setup-msys2@v2
         with:
           location: C:\
@@ -261,7 +253,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python plugins/test-environments/android-emulator-profile/tests/test-command-tree.py
       - run: python plugins/test-environments/qemu-guests/tests/test-vm-state.py
       - run: python -m pip install -r plugins/test-environments/qemu-guests/scripts/requirements-guests.txt
       - run: python plugins/test-environments/qemu-guests/tests/test-work-guests.py
@@ -289,26 +280,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python plugins/test-environments/android-emulator-profile/tests/test-install-sdk.py
-      - run: python plugins/test-environments/android-emulator-profile/tests/test-start-avd-docker.py
-      - run: python plugins/test-environments/android-device-lock/tests/test-device-lock.py
       - run: python plugins/test-environments/qemu-guests/tests/test-apk-mirror-selection.py
       - run: python plugins/test-environments/qemu-guests/tests/test-port-ranges.py
       - run: python plugins/test-environments/qemu-guests/tests/test-sync-workspace.py
       - run: python plugins/test-environments/qemu-guests/tests/test-build-docker-proxy.py
       - run: python plugins/test-environments/qemu-guests/tests/test-vm-utils.py
 
-  windows-device-lock:
+  windows-android-tools:
     needs: coverage
     if: needs.coverage.outputs.runtime != 'false'
-    name: Windows device lock controller
+    name: Windows Android artifact launcher
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.13'
-      - run: python plugins/test-environments/android-device-lock/tests/test-controller.py
+          node-version: '22'
+      - name: Check native downloads and Git Bash entry points
+        env:
+          BASH_TEST_BINARY: C:\Program Files\Git\bin\bash.exe
+        run: node --test tests/android-status/test-tools.mjs
 
   docker-proxy:
     needs: coverage
