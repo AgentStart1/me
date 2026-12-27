@@ -1,13 +1,13 @@
 """Native controller contracts without contacting an adb device."""
 import argparse
 import importlib.util
+import io
 from pathlib import Path
 import os
 import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -21,159 +21,202 @@ class ControllerTests(unittest.TestCase):
     def controller(self, directory):
         return module.Controller(argparse.Namespace(lock_path="/data/local/tmp/test.lock.d", serial="fixture",
             token_file=str(Path(directory) / "owner.token"), project_dir="fixture", test_name="quoted ' 名称",
-            max_timeout_seconds=30, wait_timeout_seconds=0, poll_seconds=1))
+            max_timeout_seconds=60, wait_timeout_seconds=0, poll_seconds=1, no_sync=False))
 
     def test_metadata_import_has_no_cli_side_effects(self):
         self.assertTrue(callable(module.metadata.decode))
 
-    def test_native_entry_and_validation(self):
-        result = subprocess.run([sys.executable, str(ENTRY), "--help"], capture_output=True)
-        self.assertEqual(result.returncode, 0)
-        for arguments in (("run",), ("acquire", "--lock-path", "/data/local/tmp/../other"),
-                          ("acquire", "--poll-seconds", "0")):
-            self.assertEqual(subprocess.run([sys.executable, str(ENTRY), *arguments], capture_output=True).returncode, 2)
+    def test_native_entry_lists_only_lease_operations(self):
+        result = subprocess.run([sys.executable, str(ENTRY), "--help"], capture_output=True, text=True, check=True)
+        self.assertIn("{acquire,renew,release}", result.stdout)
 
-    def test_explicit_shell_command_path(self):
-        with tempfile.TemporaryDirectory(prefix='lease command ') as directory:
-            entry = Path(directory) / 'gradlew'
-            entry.write_text('#!/usr/bin/env bash\nexit 17\n', encoding='utf-8', newline='\n')
-            entry.chmod(0o755)
-            command = module.host_command([str(entry)])
-            self.assertEqual(subprocess.run(command).returncode, 17)
+    def test_invalid_invocations_fail_before_contacting_device(self):
+        token = ("--token-file", "owner.token")
+        cases = [
+            ("run", *token, "--", "fixture"),
+            ("acquire", *token, "--", "fixture"),
+            ("acquire", *token, "--lock-path", "/data/local/tmp/../other"),
+            ("acquire", *token, "--poll-seconds", "0"),
+            *((mode, *token, "--max-timeout-seconds", seconds)
+              for mode in ("acquire", "renew") for seconds in ("1", "2", "59")),
+            ("acquire", "--token-file", ""),
+            ("acquire", *token, "--no"),
+            ("acquire",), ("renew",), ("release",),
+        ]
+        for arguments in cases:
+            with self.subTest(arguments=arguments), patch.object(sys, "argv", [str(ENTRY), *arguments]), \
+                    patch.object(sys, "stderr", io.StringIO()), patch.object(module, "Controller") as controller:
+                with self.assertRaises(SystemExit) as error:
+                    module.main()
+                self.assertEqual(error.exception.code, 2)
+                controller.assert_not_called()
 
-    def test_publication_failure_retains_token_when_remote_delete_fails(self):
+    def test_publication_expired_before_success(self):
+        for operation in ("acquire", "renew"):
+            for no_sync in (False, True):
+                with self.subTest(operation=operation, no_sync=no_sync), tempfile.TemporaryDirectory() as directory:
+                    controller = self.controller(directory)
+                    controller.args.no_sync = no_sync
+                    if operation == "renew":
+                        controller.token_file.write_text("fixture", encoding="utf-8")
+                    now = 100
+                    commands = []
+
+                    def adb(*args, capture=False):
+                        nonlocal now
+                        commands.append(args)
+                        if args == ("shell", "sync") or (no_sync and args[-1].startswith("rmdir ")):
+                            now = 160
+                        return subprocess.CompletedProcess(args, 0, "present")
+
+                    with patch.object(module.time, "time", side_effect=lambda: now), \
+                            patch.object(controller, "adb", side_effect=adb), \
+                            patch.object(controller, "read", return_value={"owner_token": "fixture"}), \
+                            patch.object(controller, "publish") as publish, patch.object(sys, "stderr", io.StringIO()) as log:
+                        with self.assertRaisesRegex(module.LeaseError, "Lease expired") as error:
+                            getattr(controller, operation)()
+                        self.assertEqual(error.exception.status, 2)
+                        publish.assert_called_once()
+                        record = publish.call_args.args[0]
+                        self.assertEqual(record["expires_at_epoch"], 160)
+                        self.assertEqual(controller.token_file.read_text().strip(), record["owner_token"])
+                        self.assertEqual(commands.count(("shell", "sync")), int(not no_sync))
+                        self.assertFalse(any(cmd[-1].startswith("rm -rf") for cmd in commands))
+                        self.assertEqual(log.getvalue(), "")
+
+    def test_token_created_by_another_caller_while_waiting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+
+            def shell(command):
+                if command == "mkdir " + controller.path:
+                    controller.token_file.write_text("other", encoding="utf-8")
+                return subprocess.CompletedProcess([], 0)
+
+            with patch.object(controller, "connected"), patch.object(controller, "shell", side_effect=shell) as remote, \
+                    patch.object(controller, "publish") as publish:
+                with self.assertRaisesRegex(module.LeaseError, "already exists"):
+                    controller.acquire()
+                self.assertEqual(controller.token_file.read_text(), "other")
+                publish.assert_not_called()
+                self.assertEqual([call.args[0] for call in remote.call_args_list[-2:]],
+                                 ["rm -rf " + controller.path, "rmdir " + controller.path + ".guard"])
+
+    def test_non_retryable_error_with_status_one_stops_acquisition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            with patch.object(controller, "connected"), patch.object(controller, "guard", side_effect=module.LeaseError("stop")):
+                with self.assertRaisesRegex(module.LeaseError, "^stop$"):
+                    controller.acquire()
+
+    def test_rollback_adb_error_preserves_publication_failure_or_cancellation(self):
+        for error in (module.LeaseError("publication failed", 2), module.Cancelled(signal.SIGINT)):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as directory:
+                controller = self.controller(directory)
+                with patch.object(controller, "connected"), patch.object(sys, "stderr", io.StringIO()) as output, \
+                        patch.object(controller, "shell", return_value=subprocess.CompletedProcess([], 0)), \
+                        patch.object(controller, "publish", side_effect=error), \
+                        patch.object(controller, "remove", side_effect=module.LeaseError("Failed to start ADB shell", 2)):
+                    with self.assertRaises(type(error)) as caught:
+                        controller.acquire()
+                    self.assertEqual(caught.exception.status, error.status)
+                    message = output.getvalue() if isinstance(error, module.Cancelled) else str(caught.exception)
+                    self.assertIn("Failed to roll back remote lease", message)
+                    self.assertIn("Failed to start ADB shell", message)
+                    if isinstance(error, module.LeaseError):
+                        self.assertIn("publication failed", message)
+                self.assertTrue(controller.token_file.read_text().strip())
+
+    def test_local_rollback_error_preserves_publication_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             controller = self.controller(directory)
             with patch.object(controller, "connected"), patch.object(controller, "shell", return_value=subprocess.CompletedProcess([], 0)), \
-                 patch.object(controller, "publish", side_effect=module.LeaseError("publication failed", 2)), \
-                 patch.object(controller, "remove", return_value=False):
-                with self.assertRaises(module.LeaseError):
+                    patch.object(controller, "publish", side_effect=module.LeaseError("publication failed", 2)), \
+                    patch.object(Path, "unlink", side_effect=PermissionError):
+                with self.assertRaisesRegex(module.LeaseError, "publication failed.*local owner token"):
                     controller.acquire()
-            self.assertTrue(controller.token_file.read_text().strip())
+            self.assertTrue(controller.token_file.exists())
 
-    def test_child_status_and_cleanup_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            for command_status in (0, 23):
+    def test_success_follows_guard_cleanup(self):
+        for operation, message in (("renew", "Renewed"), ("release", "Released")):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as directory:
                 controller = self.controller(directory)
-                with patch.object(controller, "acquire"), patch.object(controller, "mutate", side_effect=module.LeaseError("delete failed")):
-                    self.assertEqual(controller.run([sys.executable, "-c", f"raise SystemExit({command_status})"]), command_status or 1)
+                controller.token_file.write_text("fixture", encoding="utf-8")
+                output = io.StringIO()
+                at_cleanup = []
 
-    def test_cleanup_failure_retains_lease(self):
+                def adb(*args, capture=False):
+                    if args[0] == "shell" and args[1].startswith(("rmdir ", "sync")):
+                        at_cleanup.append((args[1].split()[0], output.getvalue(), controller.token_file.exists()))
+                    return subprocess.CompletedProcess(args, 0, "present\n")
+
+                with patch.object(controller, "adb", side_effect=adb), patch.object(sys, "stderr", output), \
+                        patch.object(controller, "read", return_value={"owner_token": "fixture"}), \
+                        patch.object(controller, "publish"):
+                    getattr(controller, operation)()
+                self.assertEqual(at_cleanup, [("rmdir", "", True), ("sync", "", True)])
+                self.assertEqual(output.getvalue().strip(), f"{message} Android device lock")
+                self.assertEqual(controller.token_file.exists(), operation == "renew")
+
+    def test_local_cleanup_failure_does_not_report_release_success(self):
         with tempfile.TemporaryDirectory() as directory:
             controller = self.controller(directory)
-            with patch.object(controller, "acquire"), patch.object(controller, "mutate") as release, \
-                 patch.object(module, "CommandTree") as tree:
-                tree.return_value.start.return_value.wait.return_value = 0
-                tree.return_value.stop.side_effect = OSError("fixture cleanup failure")
-                self.assertEqual(controller.run(["fixture"]), 1)
-                release.assert_not_called()
+            with patch.object(controller, "adb", return_value=subprocess.CompletedProcess([], 0, "present\n")), \
+                    patch.object(controller, "owned_record"), patch.object(Path, "unlink", side_effect=PermissionError), \
+                    patch.object(sys, "stderr", io.StringIO()) as output:
+                with self.assertRaisesRegex(module.LeaseError, "Failed to remove local owner token file"):
+                    controller.release()
+                self.assertNotIn("Released Android device lock", output.getvalue())
 
-    def test_python_shebang_preserves_arguments(self):
+    def test_timeout_reports_last_reason_when_contention_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            controller.args.wait_timeout_seconds = 1
+            errors = [module.RetryableLeaseError("Mutation guard exists"), module.RetryableLeaseError("Active lease")]
+            with patch.object(controller, "connected"), patch.object(controller, "guard", side_effect=errors), \
+                    patch.object(module.time, "monotonic", side_effect=[0, 0, 1]), \
+                    patch.object(module.time, "sleep"), patch.object(sys, "stderr", io.StringIO()) as output:
+                with self.assertRaisesRegex(module.LeaseError, "Timed out.*Last reason: Active lease"):
+                    controller.acquire()
+                self.assertIn("Mutation guard exists", output.getvalue())
+
+    def test_cancelled_publication_rolls_back_before_releasing_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            with patch.object(controller, "connected"), \
+                    patch.object(controller, "shell", return_value=subprocess.CompletedProcess([], 0)) as shell, \
+                    patch.object(controller, "publish", side_effect=module.Cancelled(signal.SIGINT)):
+                with self.assertRaises(module.Cancelled) as error:
+                    controller.acquire()
+                self.assertEqual(error.exception.status, 128 + signal.SIGINT)
+                self.assertFalse(controller.token_file.exists())
+                self.assertEqual([call.args[0] for call in shell.call_args_list[-2:]],
+                                 ["rm -rf " + controller.path, "rmdir " + controller.path + ".guard"])
+
+    def test_guard_cleanup_failure_preserves_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.controller(directory)
+            created = subprocess.CompletedProcess([], 0)
+            failed = subprocess.CompletedProcess([], 1)
+            with patch.object(controller, "shell", side_effect=[created, failed]), \
+                    patch.object(sys, "stderr", io.StringIO()) as output:
+                with self.assertRaises(module.Cancelled) as error:
+                    with controller.guard():
+                        raise module.Cancelled(signal.SIGINT)
+                self.assertEqual(error.exception.status, 128 + signal.SIGINT)
+                self.assertIn("Failed to remove mutation guard", output.getvalue())
+
+    def test_adb_shebang_preserves_arguments(self):
         with tempfile.TemporaryDirectory(prefix="lease script ") as directory:
-            entry = Path(directory) / "python-entry"
+            entry = Path(directory) / "adb"
             interpreter = "python" if os.name == "nt" else "python3"
             entry.write_text(f"#!/usr/bin/env {interpreter}\nimport sys\n"
                              "assert sys.argv[1:] == ['space quote \" $value', '']\n"
                              "sys.exit(17)\n", encoding="utf-8", newline="\n")
             entry.chmod(0o755)
-            self.assertEqual(subprocess.run(module.host_command(
-                [str(entry), 'space quote " $value', ''])).returncode, 17)
-
-    def test_missing_command_preserves_status(self):
-        with tempfile.TemporaryDirectory() as directory:
-            controller = self.controller(directory)
-            with patch.object(controller, "acquire"), patch.object(controller, "mutate") as release:
-                self.assertEqual(controller.run([str(Path(directory) / "missing-command")]), 127)
-                release.assert_called_once()
-
-    def test_native_signal_dispatch_during_real_child_wait(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            token = root / 'owner.token'
-            ready = root / 'ready'
-            harness = root / 'harness.py'
-            harness.write_text(
-                'import importlib.util,sys\nfrom pathlib import Path\n'
-                f'spec=importlib.util.spec_from_file_location("lease", {str(ENTRY)!r})\n'
-                'lease=importlib.util.module_from_spec(spec); spec.loader.exec_module(lease)\n'
-                'class Fixture(lease.Controller):\n'
-                ' def acquire(self): self.token_file.write_text("fixture")\n'
-                ' def mutate(self): self.token_file.unlink()\n'
-                'lease.Controller=Fixture\n'
-                'sys.exit(lease.main())\n', encoding='utf-8')
-            heartbeat = root / 'heartbeat'
-            worker = root / 'worker.py'
-            worker.write_text(
-                'import signal,time,sys\nfrom pathlib import Path\n'
-                'signal.signal(signal.SIGBREAK if sys.platform == "win32" else signal.SIGTERM, signal.SIG_IGN)\n'
-                'while True:\n Path(sys.argv[1]).write_text(str(time.monotonic()))\n time.sleep(.02)\n',
-                encoding='utf-8')
-            child_command = (f'import subprocess,sys,time\nfrom pathlib import Path\n'
-                             f'subprocess.Popen([sys.executable, {str(worker)!r}, {str(heartbeat)!r}])\n'
-                             f'while not Path({str(heartbeat)!r}).exists(): time.sleep(.01)\n'
-                             f'Path({str(ready)!r}).touch()\ntime.sleep(60)')
-            command = [sys.executable, str(harness), 'run', '--token-file', str(token), '--', sys.executable, '-c', child_command]
-            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
-            try:
-                deadline = time.monotonic() + 10
-                while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
-                    time.sleep(.05)
-                self.assertTrue(ready.exists())
-                process.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGTERM)
-                self.assertEqual(process.wait(timeout=10), 128 + (signal.SIGBREAK if os.name == 'nt' else signal.SIGTERM))
-                self.assertFalse(token.exists())
-                before = heartbeat.read_text()
-                time.sleep(.2)
-                self.assertEqual(heartbeat.read_text(), before, "descendant survived release")
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                    process.wait()
-
-    @unittest.skipUnless(os.name == "nt", "Windows Job Object contract")
-    def test_assignment_failure_never_starts_user_command(self):
-        import ctypes
-        from unittest.mock import Mock
-        api = ctypes.WinDLL("kernel32", use_last_error=True)
-        api.AssignProcessToJobObject = Mock(return_value=0)
-        with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / "must-not-run"
-            tree = module.CommandTree()
-            try:
-                with patch.object(ctypes, "WinDLL", return_value=api):
-                    with self.assertRaises(OSError):
-                        tree.start([sys.executable, "-c", f"from pathlib import Path; Path({str(marker)!r}).touch()"])
-            finally:
-                tree.stop()
-            self.assertFalse(marker.exists())
-
-    def test_cleanup_restores_signal_handlers(self):
-        before = {number: signal.getsignal(number) for number in module.cancellation_signals()}
-        with self.assertRaises(OSError):
-            with module.protected_cleanup():
-                self.assertTrue(all(signal.getsignal(number) == signal.SIG_IGN for number in before))
-                raise OSError("fixture")
-        self.assertEqual({number: signal.getsignal(number) for number in before}, before)
-
-    def test_root_exit_does_not_abandon_descendants(self):
-        with tempfile.TemporaryDirectory() as directory:
-            heartbeat = Path(directory) / "heartbeat"
-            worker = ("import signal,time\nfrom pathlib import Path\n"
-                      "signal.signal(signal.SIGTERM,signal.SIG_IGN)\n"
-                      f"while True:\n Path({str(heartbeat)!r}).write_text(str(time.monotonic()))\n time.sleep(.02)\n")
-            parent = ("import subprocess,sys,time\nfrom pathlib import Path\n"
-                      f"subprocess.Popen([sys.executable,'-c',{worker!r}])\n"
-                      f"while not Path({str(heartbeat)!r}).exists(): time.sleep(.01)\n")
-            tree = module.CommandTree()
-            try:
-                child = tree.start([sys.executable, "-c", parent])
-                self.assertEqual(child.wait(timeout=10), 0)
-            finally:
-                tree.stop()
-            before = heartbeat.read_text()
-            time.sleep(.2)
-            self.assertEqual(heartbeat.read_text(), before)
+            with patch.dict(os.environ, {"PATH": directory + os.pathsep + os.environ["PATH"]}):
+                command = module.adb_command() + ['space quote " $value', '']
+                self.assertEqual(subprocess.run(command).returncode, 17)
 
 
 if __name__ == "__main__":

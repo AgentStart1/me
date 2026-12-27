@@ -51,3 +51,7 @@ codex plugin marketplace remove me
 ## 从 Kotlin 编码实践迁移
 
 `kotlin-coding-practices` 已并入 `general-coding-practices`。安装或更新后者，通过客户端插件管理器移除旧 Kotlin 插件。将显式 `kotlin-project-rules` 引用改为 `code-design-rules`；Kotlin 指引保留在其平台参考中。
+
+## 从 Android 设备锁的 `run` 迁移
+
+`android-device-lock` 从 0.6.0 起移除 `run`。将原来的 `run … -- 测试命令` 改为先 `acquire`，成功后自行执行测试并按需 `renew`，确认设备工作停止后 `release`。`acquire` 和 `renew` 的租期最短为 60 秒，默认 1800 秒。为 `acquire` 指定尚不存在的私有 `--token-file` 路径，续租和释放时沿用该路径。三个命令默认在清理 guard 后执行设备端全局 `sync`。仅在接受持久化风险时显式传入 `--no-sync`。参见[租约生命周期和清理示例](plugins/android-device-lock/skills/android-device-lock/references/lock-lifecycle.md)。

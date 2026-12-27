@@ -19,21 +19,21 @@ import time
 from string import Template
 import uuid
 
+MIN_LEASE_SECONDS = 60
+
 spec = importlib.util.spec_from_file_location("lock_metadata", Path(__file__).with_name("lock-metadata.py"))
 metadata = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(metadata)
-
-
-spec = importlib.util.spec_from_file_location("command_tree", Path(__file__).with_name("command_tree.py"))
-command_tree = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(command_tree)
-CommandTree = command_tree.CommandTree
 
 
 class LeaseError(Exception):
     def __init__(self, message, status=1):
         super().__init__(message)
         self.status = status
+
+
+class RetryableLeaseError(LeaseError):
+    """Acquisition may retry this observation before publishing a lease."""
 
 
 class Cancelled(Exception):
@@ -45,25 +45,19 @@ def utc_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def host_command(command):
-    """Allow executable shell entrypoints under Git Bash on Windows."""
-    if os.name != "nt":
-        return command
-    executable = command[0]
-    explicit = any(separator in executable for separator in ('/', '\\'))
-    candidates = [Path(executable)] if explicit else [Path(directory) / executable for directory in os.get_exec_path()]
-    for candidate in candidates:
-        if candidate.is_file():
-            if candidate.suffix.lower() in (".exe", ".com"):
+def adb_command():
+    """Honor a PATH-provided adb script under Git Bash on Windows."""
+    if os.name == "nt":
+        for directory in os.get_exec_path():
+            script = Path(directory) / "adb"
+            if script.is_file():
+                with script.open("rb") as source:
+                    if source.read(2) == b"#!":
+                        return [shutil.which("bash") or "bash", "-c", 'exec "$@"', "adb", str(script)]
                 break
-            with candidate.open("rb") as source:
-                if source.read(2) == b"#!":
-                    return [shutil.which("bash") or "bash", "-c", 'exec "$@"',
-                            "android-lease-command", str(candidate), *command[1:]]
-            break
-        if candidate.with_name(candidate.name + ".exe").is_file():
-            break
-    return command
+            if script.with_suffix(".exe").is_file():
+                break
+    return ["adb"]
 
 
 class Controller:
@@ -72,12 +66,15 @@ class Controller:
         self.path = args.lock_path
         self.record_path = self.path + "/lock.json"
         self.token_file = Path(args.token_file)
-        self.adb_args = ["adb"] + (["-s", args.serial] if args.serial else [])
+        self.adb_args = ["-s", args.serial] if args.serial else []
 
     def adb(self, *args, capture=False):
-        return subprocess.run(host_command(self.adb_args + list(args)), env={**os.environ, "MSYS_NO_PATHCONV": "1"},
-                              stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+        try:
+            return subprocess.run(adb_command() + self.adb_args + list(args), env={**os.environ, "MSYS_NO_PATHCONV": "1"},
+                                  stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+        except OSError as error:
+            raise LeaseError(f"Failed to start ADB {args[0]}", 2) from error
 
     def shell(self, command, capture=False):
         return self.adb("shell", command, capture=capture)
@@ -86,28 +83,73 @@ class Controller:
         if self.adb("get-state").returncode:
             raise LeaseError("ADB device is unavailable")
 
+    def exists(self, path, label):
+        # A nonzero adb exit alone cannot distinguish a missing path from a disconnect.
+        result = self.shell(f"if [ -e {shlex.quote(path)} ]; then echo present; else echo absent; fi",
+                            capture=True)
+        state = result.stdout.strip()
+        if result.returncode or state not in ("present", "absent"):
+            raise RetryableLeaseError(f"ADB failed to check {label}")
+        return state == "present"
+
     def read(self):
+        result = self.shell("cat " + shlex.quote(self.record_path) + " 2>/dev/null", capture=True)
+        if result.returncode:
+            if not self.exists(self.record_path, "lease metadata"):
+                raise RetryableLeaseError("Lease metadata is missing")
+            raise RetryableLeaseError("ADB failed to read lease metadata")
         try:
-            result = self.shell("cat " + shlex.quote(self.record_path) + " 2>/dev/null", capture=True)
-            if result.returncode:
-                return None
             return metadata.decode(result.stdout)
-        except (ValueError, TypeError):
-            return None
+        except (ValueError, TypeError) as error:
+            raise RetryableLeaseError("Lease metadata is invalid") from error
 
     def remove(self):
         return self.shell("rm -rf " + shlex.quote(self.path)).returncode == 0
 
     @contextmanager
     def guard(self):
-        guard = shlex.quote(self.path + ".guard")
-        if self.shell("mkdir " + guard).returncode:
-            raise LeaseError("Mutation guard busy; inspect ownership before retrying")
+        guard = self.path + ".guard"
+        if self.shell("mkdir " + shlex.quote(guard)).returncode:
+            if self.exists(guard, "mutation guard"):
+                raise RetryableLeaseError("Mutation guard exists")
+            raise RetryableLeaseError("ADB failed to create mutation guard. Guard absent on recheck")
+        failure = None
         try:
             yield
+        except (OSError, LeaseError, Cancelled) as error:
+            failure = error
+            raise
         finally:
-            if self.shell("rmdir " + guard).returncode:
-                raise LeaseError("Failed to remove mutation guard; inspect before recovery", 2)
+            try:
+                removed = self.shell("rmdir " + shlex.quote(guard)).returncode == 0
+            except LeaseError:
+                removed = False
+            if not removed:
+                message = "Failed to remove mutation guard via ADB. Inspect before recovery"
+                # Preserve cancellation, but never retry acquisition after uncertain cleanup.
+                if isinstance(failure, Cancelled):
+                    print(message, file=sys.stderr)
+                elif failure is not None:
+                    raise LeaseError(f"{failure}. {message}", 2) from failure
+                else:
+                    raise LeaseError(message, 2)
+
+    def sync_device(self, outcome):
+        # The guard must already be gone. A failed sync cannot roll back the mutation.
+        if self.args.no_sync:
+            return
+        try:
+            synced = self.shell("sync").returncode == 0
+        except LeaseError:
+            synced = False
+        if not synced:
+            raise LeaseError(f"{outcome}. Device sync failed. Persistence unconfirmed", 2)
+
+    def finish_publication(self, outcome, expires_at):
+        self.sync_device(outcome)
+        # Another caller may already have taken over. Never roll back after leaving the guard.
+        if time.time() >= expires_at:
+            raise LeaseError(f"{outcome}. Lease expired before completion. Owner token retained", 2)
 
     def publish(self, record):
         metadata.validate(record)
@@ -122,156 +164,157 @@ class Controller:
             if self.shell("mv " + shlex.quote(self.record_path + ".tmp") + " " + shlex.quote(self.record_path)).returncode:
                 raise LeaseError("Failed to publish lease metadata", 2)
 
+    def rollback_acquisition(self, created_token):
+        # Keep the recovery token unless remote cleanup is confirmed.
+        try:
+            removed = self.remove()
+        except LeaseError as error:
+            raise LeaseError(f"Failed to roll back remote lease. {error}", 2) from error
+        if not removed:
+            raise LeaseError("Failed to roll back remote lease. Inspect the lease directory before retrying", 2)
+        if created_token:
+            try:
+                self.token_file.unlink(missing_ok=True)
+            except OSError as error:
+                raise LeaseError("Remote lease rolled back. Failed to remove local owner token file", 2) from error
+
     def acquire(self):
+        if self.token_file.exists():
+            raise LeaseError("Owner token file already exists. Use a new path", 2)
         self.connected()
         requested = utc_now()
         token = uuid.uuid4().hex
         deadline = time.monotonic() + self.args.wait_timeout_seconds
+        last_reason = None
         while True:
             try:
                 with self.guard():
                     if self.shell("mkdir " + shlex.quote(self.path)).returncode:
+                        if not self.exists(self.path, "lease directory"):
+                            raise RetryableLeaseError("ADB failed to create lease directory")
                         record = self.read()
-                        if record is None or record["expires_at_epoch"] > int(time.time()):
-                            raise LeaseError("Lease held or metadata unreadable")
+                        if record["expires_at_epoch"] > int(time.time()):
+                            raise RetryableLeaseError("Active lease")
                         if not self.remove() or self.shell("mkdir " + shlex.quote(self.path)).returncode:
                             raise LeaseError("Failed to replace expired lease", 2)
+                    created_token = False
                     try:
-                        # Persist recovery ownership before publishing; never lose the token
-                        # when publication succeeds but a later cleanup fails.
-                        self.token_file.write_text(token + "\n", encoding="utf-8")
+                        # The path can become occupied while we wait for the device.
+                        with self.token_file.open("x", encoding="utf-8") as stream:
+                            created_token = True
+                            stream.write(token + "\n")
+                        expires_at = int(time.time()) + self.args.max_timeout_seconds
                         self.publish(dict(project_dir=self.args.project_dir, test_name=self.args.test_name,
                                           requested_at_utc=requested, acquired_at_utc=utc_now(),
                                           max_timeout_seconds=self.args.max_timeout_seconds,
-                                          expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
+                                          expires_at_epoch=expires_at,
                                           host=socket.gethostname(), pid=os.getpid(), adb_serial=self.args.serial,
                                           lock_path=self.path, owner_token=token))
-                    except (OSError, LeaseError, Cancelled):
-                        if self.remove():
-                            self.token_file.unlink(missing_ok=True)
+                    except (OSError, LeaseError, Cancelled) as error:
+                        try:
+                            self.rollback_acquisition(created_token)
+                        except LeaseError as cleanup:
+                            if isinstance(error, Cancelled):
+                                print(cleanup, file=sys.stderr)
+                            else:
+                                raise LeaseError(f"{error}. {cleanup}", 2) from error
+                        if not created_token and isinstance(error, FileExistsError):
+                            raise LeaseError("Owner token file already exists. Use a new path", 2) from error
                         raise
-                print("Acquired Android device lock", file=sys.stderr)
-                return
-            except LeaseError as error:
-                if error.status != 1:
-                    raise
-                if time.monotonic() >= deadline:
-                    raise LeaseError("Timed out waiting for Android device lock; inspect lease and mutation guard state") from error
-                print("Waiting for Android device lock", file=sys.stderr)
-                time.sleep(self.args.poll_seconds)
+                break
+            except RetryableLeaseError as error:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LeaseError(f"Timed out waiting for Android device lock. Last reason: {error}") from error
+                if str(error) != last_reason:
+                    last_reason = str(error)
+                    print(f"Waiting for Android device lock. Reason: {last_reason}", file=sys.stderr)
+                time.sleep(min(self.args.poll_seconds, remaining))
+        self.finish_publication("Lease published", expires_at)
+        print("Acquired Android device lock", file=sys.stderr)
 
-    def mutate(self, renew=False):
+    def owned_record(self):
+        try:
+            expected = self.token_file.read_text(encoding="utf-8").rstrip("\r\n")
+        except (OSError, UnicodeError) as error:
+            raise LeaseError("Cannot read local owner token file", 2) from error
+        record = self.read()
+        if record["owner_token"] != expected:
+            raise LeaseError("Refusing mutation: owner token does not match")
+        return record
+
+    def renew(self):
+        self.connected()
         with self.guard():
-            self.connected()
-            exists = self.shell("[ -e " + shlex.quote(self.path) + " ]").returncode == 0
-            if not exists:
-                if renew:
-                    raise LeaseError("No Android device lock exists")
-                return
-            try:
-                expected = self.token_file.read_text(encoding="utf-8").replace("\r", "").replace("\n", "")
-            except OSError as error:
-                raise LeaseError("Operation requires --token-file containing the owner token", 2) from error
-            record = self.read()
-            if record is None or record["owner_token"] != expected:
-                raise LeaseError("Refusing mutation: owner token does not match")
-            if renew:
-                record.update(max_timeout_seconds=self.args.max_timeout_seconds,
-                              expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
-                              adb_serial=self.args.serial, lock_path=self.path)
-                self.publish(record)
-                print("Renewed Android device lock", file=sys.stderr)
-            else:
+            if not self.exists(self.path, "lease directory"):
+                raise LeaseError("No Android device lock exists")
+            record = self.owned_record()
+            record.update(max_timeout_seconds=self.args.max_timeout_seconds,
+                          expires_at_epoch=int(time.time()) + self.args.max_timeout_seconds,
+                          adb_serial=self.args.serial, lock_path=self.path)
+            self.publish(record)
+        self.finish_publication("Renewal published", record["expires_at_epoch"])
+        print("Renewed Android device lock", file=sys.stderr)
+
+    def release(self):
+        self.connected()
+        with self.guard():
+            exists = self.exists(self.path, "lease directory")
+            if exists:
+                self.owned_record()
                 if not self.remove():
                     raise LeaseError("Failed to delete Android device lock; owner token retained for recovery")
-                self.token_file.unlink(missing_ok=True)
-                print("Released Android device lock", file=sys.stderr)
 
-    def run(self, command):
-        self.acquire()
-        status = 0
-        tree = CommandTree()
+        # Retrying release can confirm persistence even when the lease is already gone.
+        self.sync_device("Lease deleted" if exists else "Lease already absent")
+        if not exists:
+            print("No Android device lock exists. Local token file left unchanged.", file=sys.stderr)
+            return
         try:
-            child = tree.start(host_command(command))
-            while True:
-                try:
-                    status = child.wait(timeout=.2)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-            if status < 0:
-                status = 128 - status
-        except Cancelled as error:
-            status = error.status
-        except OSError:
-            status = 127
-        finally:
-            with protected_cleanup():
-                try:
-                    tree.stop()
-                except (OSError, subprocess.TimeoutExpired) as error:
-                    print(f"Command tree cleanup failed; lease and owner token retained: {error}", file=sys.stderr)
-                    status = status or 1
-                else:
-                    try:
-                        self.mutate()
-                    except (LeaseError, OSError) as error:
-                        print(str(error), file=sys.stderr)
-                        print("Release failed; owner token retained for recovery", file=sys.stderr)
-                        status = status or 1
-        return status
+            self.token_file.unlink(missing_ok=True)
+        except OSError as error:
+            raise LeaseError("Lease and guard removed. Failed to remove local owner token file", 2) from error
+        print("Released Android device lock", file=sys.stderr)
 
 
 def cancellation_signals():
     return [signal.SIGINT, signal.SIGTERM] + ([signal.SIGBREAK] if hasattr(signal, "SIGBREAK") else [])
 
 
-@contextmanager
-def protected_cleanup():
-    """Defer repeated cancellation until command and lease cleanup completes."""
-    previous = {number: signal.getsignal(number) for number in cancellation_signals()}
-    try:
-        for number in previous:
-            signal.signal(number, signal.SIG_IGN)
-        yield
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("acquire", "release", "renew", "run"))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("mode", choices=("acquire", "renew", "release"))
+    parser.add_argument("--token-file", required=True, help="private owner token path for this lease")
+    parser.add_argument("--no-sync", action="store_true", help="skip device-wide sync after guard cleanup")
     for name, default in (("serial", ""), ("lock-path", "/data/local/tmp/android-device-test.lock.d"),
-                          ("project-dir", os.getcwd()), ("test-name", "android-device-test"), ("token-file", None)):
+                          ("project-dir", os.getcwd()), ("test-name", "android-device-test")):
         parser.add_argument("--" + name, default=default)
-    for name, default in (("max-timeout-seconds", 1800), ("wait-timeout-seconds", 1800), ("poll-seconds", 5)):
+    parser.add_argument("--max-timeout-seconds", type=int, default=1800,
+                        help=f"lease duration for acquire and renew (seconds, minimum {MIN_LEASE_SECONDS}, default %(default)s)")
+    for name, default in (("wait-timeout-seconds", 1800), ("poll-seconds", 5)):
         parser.add_argument("--" + name, type=int, default=default)
-    argv = sys.argv[1:]
-    split = argv.index("--") if "--" in argv else len(argv)
-    args = parser.parse_args(argv[:split])
-    command = argv[split + 1:]
+    args = parser.parse_args()
+    if not args.token_file:
+        parser.error("--token-file must not be empty")
     if not re.fullmatch(r"/data/local/tmp/[^/]+(?:/[^/]+)*", args.lock_path) or any(part in (".", "..") for part in args.lock_path.split("/")):
         parser.error("lock path must name a directory below /data/local/tmp without parent traversal")
+    if args.mode in ("acquire", "renew") and args.max_timeout_seconds < MIN_LEASE_SECONDS:
+        parser.error(f"--max-timeout-seconds must be at least {MIN_LEASE_SECONDS} seconds for acquire and renew")
     if args.max_timeout_seconds <= 0 or args.poll_seconds <= 0 or args.wait_timeout_seconds < 0:
         parser.error("invalid lease duration, wait timeout or poll interval")
-    if args.mode == "run" and not command:
-        parser.error("run requires a command after --")
-    if args.token_file is None:
-        descriptor, args.token_file = tempfile.mkstemp(prefix="android-lease-", suffix=".token")
-        os.close(descriptor)
+
     def cancel(number, _frame):
         raise Cancelled(number)
     for number in cancellation_signals():
         signal.signal(number, cancel)
     controller = Controller(args)
     try:
-        if args.mode == "run":
-            return controller.run(command)
         if args.mode == "acquire":
             controller.acquire()
+        elif args.mode == "renew":
+            controller.renew()
         else:
-            controller.mutate(renew=args.mode == "renew")
+            controller.release()
         return 0
     except Cancelled as error:
         return error.status
