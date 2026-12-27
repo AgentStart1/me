@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "client-ui-best-practices",
-  "version": "0.3.8-20261226183420",
-  "description": "通过跨平台 Host 架构管理客户端 UI 状态、副作用、生命周期和线程约束。",
+  "version": "0.4.0-20261227120442",
+  "description": "管理跨平台 UI 状态、异步行为和生命周期，处理 Android RecyclerView 绑定、回收、分页和前插。",
   "author": {
     "name": "Local developer"
   },
@@ -11,7 +11,12 @@
     "android",
     "async",
     "client",
+    "diffutil",
+    "kotlin",
+    "listadapter",
     "main-thread",
+    "paging",
+    "recyclerview",
     "sharedflow",
     "stateflow",
     "ui"
@@ -21,8 +26,8 @@
       "skills": "./skills/",
       "interface": {
         "displayName": "客户端 UI 最佳实践",
-        "shortDescription": "保持界面响应流畅，以状态驱动渲染。",
-        "longDescription": "指导客户端开发，按框架选择轻量状态协调方式，将阻塞操作和密集计算移出 UI 线程，通过可观察 UI 状态和独立的一次性副作用通道更新页面。",
+        "shortDescription": "管理界面状态和 Android 列表行为。",
+        "longDescription": "管理跨平台 UI 状态、异步行为和生命周期，处理 Android RecyclerView 绑定、回收、分页和前插。",
         "developerName": "Local developer",
         "category": "Developer Tools",
         "capabilities": [
@@ -32,15 +37,15 @@
         ],
         "defaultPrompt": [
           "检查此客户端页面是否违反主线程约束。",
-          "将此 UI 流程重构为 StateFlow 驱动的渲染。",
-          "安全地将阻塞操作和密集计算移出 UI 线程。"
+          "排查 RecyclerView 条目回收后显示旧内容的问题。",
+          "修复聊天列表前插时阅读位置跳动的问题。"
         ],
         "brandColor": "#0F766E"
       }
     },
     "com.anthropic.claude": {
       "skillFrontmatter": {
-        "client-ui-best-practices": {
+        "ui-state-and-lifecycle": {
           "context": "fork",
           "agent": "client-ui-engineer"
         }

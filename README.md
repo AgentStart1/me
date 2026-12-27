@@ -16,7 +16,7 @@
 | 准备 Android SDK 和模拟器，查看状态或屏幕 | [Android 模拟器配置](plugins/android-emulator-profile/README.md) |
 | 在共享 Android 设备上串行运行测试，查看租约 | [Android 设备锁](plugins/android-device-lock/README.md) |
 | 运行桌面或跨环境测试、准备 Docker 后端，查看虚拟机状态和屏幕 | [QEMU 客户机](plugins/qemu-guests/README.md) |
-| 实现 Android 列表状态、回收与分页 | [RecyclerView 指引](plugins/recyclerview-best-practice/README.md) |
+| 实现 Android 列表状态、回收与分页 | [RecyclerView 指引](plugins/client-ui-best-practices/README.md) |
 | 管理客户端 UI 状态、异步行为和生命周期 | [客户端 UI 指引](plugins/client-ui-best-practices/README.md) |
 | 查阅代码设计、协作和项目文档规则 | [通用编码实践](plugins/general-coding-practices/README.md) |
 | 从已有测试结果生成浏览报告 | [测试报告分享](plugins/test-report-sharing/README.md) |
