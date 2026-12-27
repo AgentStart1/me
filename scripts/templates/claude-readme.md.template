@@ -15,7 +15,6 @@
 ```text
 /plugin install android-emulator-profile@me
 /plugin install android-device-lock@me
-/plugin install recyclerview-best-practice@me
 /plugin install general-coding-practices@me
 /plugin install client-ui-best-practices@me
 /plugin install report-sharing@me
@@ -25,6 +24,10 @@
 安装后运行 `/reload-plugins`，将插件加载到当前 Claude Code 会话。
 
 所有插件列于 `.claude-plugin/marketplace.json`。agent 提示词打包在各插件 `agents/` 目录；仅安装并不能保证所有客户端都加载 agent。
+
+## 客户端 UI 最佳实践迁移
+
+安装或更新 `client-ui-best-practices`，移除旧插件 `recyclerview-best-practice`。将显式 skill 引用 `client-ui-best-practices` 改为 `ui-state-and-lifecycle`，`android-recyclerview-best-practice` 改为 `android-recyclerview`。`recyclerview-sentinel-viewholder` 名称不变。
 
 ## 从 storytellerF/me 迁移
 

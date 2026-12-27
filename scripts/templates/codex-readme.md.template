@@ -15,7 +15,6 @@ codex plugin marketplace add https://github.com/storytellerF/me.codex.git
 ```bash
 codex plugin add android-emulator-profile@me
 codex plugin add android-device-lock@me
-codex plugin add recyclerview-best-practice@me
 codex plugin add general-coding-practices@me
 codex plugin add client-ui-best-practices@me
 codex plugin add report-sharing@me
@@ -25,6 +24,10 @@ codex plugin add qemu-guests@me
 安装后开启新的 Codex 对话，以加载插件 skill 和 MCP 工具。
 
 所有插件列于 `.agents/plugins/marketplace.json`。源 skill 从可移植仓库原样复制；Codex 包不包含 Claude agent 提示词和路由。
+
+## 客户端 UI 最佳实践迁移
+
+安装或更新 `client-ui-best-practices`，移除旧插件 `recyclerview-best-practice`。将显式 skill 引用 `client-ui-best-practices` 改为 `ui-state-and-lifecycle`，`android-recyclerview-best-practice` 改为 `android-recyclerview`。`recyclerview-sentinel-viewholder` 名称不变。
 
 ## 更新已安装的插件
 
