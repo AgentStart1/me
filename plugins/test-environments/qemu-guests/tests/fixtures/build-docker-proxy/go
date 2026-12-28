@@ -1,3 +1,0 @@
-#!/bin/bash
-echo 'Host Go must not be used' >&2
-exit 99
